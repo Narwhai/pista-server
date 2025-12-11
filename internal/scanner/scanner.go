@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"web-music-player/internal/models"
 
@@ -46,54 +47,120 @@ func processFile(path string) {
 		return
 	}
 
-	// TODO Check for artists field
-	song := models.Song{
-		Path:        path,
-		Title:       m.Title(),
-		Artist:      m.Artist(),
-		AlbumArtist: m.AlbumArtist(),
-		Album:       m.Album(),
-		Genre:       m.Genre(),
-		Year:        m.Year(),
-		TrackNumber: 0,
+	// Extract metadata
+	title := m.Title()
+	if title == "" {
+		title = filepath.Base(path)
+	}
+
+	artist := m.Artist()
+	albumArtist := m.AlbumArtist()
+	if albumArtist == "" {
+		albumArtist = artist
+	}
+	if albumArtist == "" {
+		log.Printf("Skipping file %s: no artist information", path)
+		return
+	}
+
+	albumName := m.Album()
+	if albumName == "" {
+		albumName = "Unknown Album"
+	}
+
+	genre := m.Genre()
+	year := m.Year()
+
+	// Extract featured artists from metadata
+	var featuredArtists string
+	if raw := m.Raw(); raw != nil {
+		if val, ok := raw["ARTISTS"]; ok {
+			featuredArtists = fmt.Sprint(val)
+		} else if val, ok := raw["TPE1"]; ok { // ID3v2
+			featuredArtists = fmt.Sprint(val)
+		}
 	}
 
 	track, _ := m.Track()
-	song.TrackNumber = track
+	duration := getDuration(path)
 
-	// Extract custom fields from raw metadata
-	if raw := m.Raw(); raw != nil {
-		// Try to get artist sort order (different tag names for different formats)
-		if artistSort, ok := raw["ARTISTSORT"]; ok {
-			song.ArtistSort = fmt.Sprint(artistSort)
-		} else if artistSort, ok := raw["TSOP"]; ok { // ID3v2
-			song.ArtistSort = fmt.Sprint(artistSort)
-		} else if artistSort, ok := raw["soar"]; ok { // MP4
-			song.ArtistSort = fmt.Sprint(artistSort)
-		}
-
-		// Try to get artists list (semicolon-separated)
-		if artists, ok := raw["ARTISTS"]; ok {
-			song.Artists = fmt.Sprint(artists)
-		} else if artists, ok := raw["TPE1"]; ok { // ID3v2 - sometimes contains multiple artists
-			song.Artists = fmt.Sprint(artists)
-		}
+	// Parse album artist string into individual artists
+	albumArtistIDs, err := models.GetOrCreateArtistsFromString(albumArtist)
+	if err != nil || len(albumArtistIDs) == 0 {
+		log.Printf("Error parsing album artists '%s': %v", albumArtist, err)
+		return
 	}
 
-	// Fallback: if no artist_sort, use album_artist or artist
-	if song.ArtistSort == "" {
-		if song.AlbumArtist != "" {
-			song.ArtistSort = song.AlbumArtist
-		} else {
-			song.ArtistSort = song.Artist
-		}
+	// Get or create album with multiple artists
+	albumID, err := models.GetOrCreateAlbum(albumName, albumArtistIDs, year, genre)
+	if err != nil {
+		log.Printf("Error creating/getting album %s: %v", albumName, err)
+		return
 	}
 
-	// Get duration based on file format
-	song.Duration = getDuration(path)
-	log.Printf("Scanned: %s - Duration: %d seconds", song.Title, song.Duration)
+	// Create song record (no artist_id, no featured_artists)
+	song := models.DbSong{
+		Path:        path,
+		Title:       title,
+		AlbumID:     albumID,
+		TrackNumber: track,
+		Duration:    duration,
+		CreatedAt:   time.Now(),
+	}
 
-	insertSong(song)
+	result, err := models.DB.Exec(`
+		INSERT INTO songs (path, title, album_id, track_number, duration, created_at)
+		VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(path) DO UPDATE SET
+			title=excluded.title,
+			album_id=excluded.album_id,
+			track_number=excluded.track_number,
+			duration=excluded.duration
+	`, song.Path, song.Title, song.AlbumID, song.TrackNumber, song.Duration, song.CreatedAt)
+
+	if err != nil {
+		log.Printf("Error inserting song: %v", err)
+		return
+	}
+
+	songID, _ := result.LastInsertId()
+
+	log.Printf("Scanned: %s by %s - Duration: %d seconds", title, albumArtist, duration)
+
+	// Insert primary artists into song_artists
+	insertSongArtists(int(songID), albumArtistIDs, true)
+
+	// Parse and insert featured artists if present
+	if featuredArtists != "" {
+		featuredArtistIDs, err := models.GetOrCreateArtistsFromString(featuredArtists)
+		if err == nil && len(featuredArtistIDs) > 0 {
+			insertSongArtists(int(songID), featuredArtistIDs, false)
+		}
+	}
+}
+
+func insertSongArtists(songID int, artistIDs []int, isPrimary bool) error {
+	// Delete existing relationships for this song + isPrimary combo
+	// (to handle rescans where artists might change)
+	_, err := models.DB.Exec(`
+		DELETE FROM song_artists 
+		WHERE song_id = ? AND is_primary = ?
+	`, songID, isPrimary)
+	if err != nil {
+		return err
+	}
+
+	// Insert new relationships
+	for position, artistID := range artistIDs {
+		_, err := models.DB.Exec(`
+			INSERT INTO song_artists (song_id, artist_id, is_primary, position)
+			VALUES (?, ?, ?, ?)
+		`, songID, artistID, isPrimary, position)
+		if err != nil {
+			log.Printf("Error inserting song_artist: %v", err)
+		}
+	}
+	return nil
 }
 
 func getDuration(path string) int {
@@ -157,26 +224,4 @@ func getFFProbeDuration(path string) int {
 	}
 
 	return int(duration)
-}
-
-func insertSong(s models.Song) {
-	query := `
-	INSERT INTO songs (path, title, artist, album_artist, artist_sort, artists, album, genre, year, track_number, duration)
-	VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	ON CONFLICT(path) DO UPDATE SET
-		title=excluded.title,
-		artist=excluded.artist,
-		album_artist=excluded.album_artist,
-		artist_sort=excluded.artist_sort,
-		artists=excluded.artists,
-		album=excluded.album,
-		genre=excluded.genre,
-		year=excluded.year,
-		track_number=excluded.track_number,
-		duration=excluded.duration;
-	`
-	_, err := models.DB.Exec(query, s.Path, s.Title, s.Artist, s.AlbumArtist, s.ArtistSort, s.Artists, s.Album, s.Genre, s.Year, s.TrackNumber, s.Duration)
-	if err != nil {
-		log.Printf("Error inserting song %s: %v", s.Path, err)
-	}
 }

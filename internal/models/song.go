@@ -1,28 +1,200 @@
 package models
 
-import "time"
+import (
+	"database/sql"
+	"fmt"
+	"strings"
+	"time"
+)
 
-type Song struct {
+// DbSong represents a song as stored in the database
+type DbSong struct {
 	ID          int       `json:"id"`
 	Path        string    `json:"path"`
 	Title       string    `json:"title"`
-	Artist      string    `json:"artist"`
-	AlbumArtist string    `json:"album_artist"`
-	ArtistSort  string    `json:"artist_sort"`
-	Artists     string    `json:"artists"` // Semicolon-separated list
-	Album       string    `json:"album"`
-	Genre       string    `json:"genre"`
-	Year        int       `json:"year"`
+	AlbumID     int       `json:"album_id"`
 	TrackNumber int       `json:"track_number"`
 	Duration    int       `json:"duration"` // in seconds
 	CreatedAt   time.Time `json:"created_at"`
 }
 
-type Album struct {
-	Name   string `json:"name"`
-	Artist string `json:"artist"`
+// Song represents a song for API responses with full details
+type Song struct {
+	ID              int       `json:"id"`
+	Path            string    `json:"path"`
+	Title           string    `json:"title"`
+	AlbumID         int       `json:"album_id"`
+	Album           string    `json:"album"`
+	PrimaryArtists  []Artist  `json:"primary_artists"`
+	FeaturedArtists []Artist  `json:"featured_artists"`
+	Year            int       `json:"year"`
+	Genre           string    `json:"genre"`
+	TrackNumber     int       `json:"track_number"`
+	Duration        int       `json:"duration"` // in seconds
+	CreatedAt       time.Time `json:"created_at"`
 }
 
-type Artist struct {
-	Name string `json:"name"`
+// GetAllSongs retrieves all songs with artist and album information
+func GetAllSongs() ([]Song, error) {
+	query := `
+		SELECT s.id, s.path, s.title, s.album_id, s.track_number, 
+			   s.duration, s.created_at,
+			   al.name, al.year, al.genre
+		FROM songs s
+		INNER JOIN albums al ON s.album_id = al.id
+		ORDER BY al.year, al.name, s.track_number
+	`
+
+	rows, err := DB.Query(query)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query songs: %w", err)
+	}
+	defer rows.Close()
+
+	var songs []Song
+	for rows.Next() {
+		var song Song
+		var genre sql.NullString
+
+		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
+			&song.TrackNumber, &song.Duration, &song.CreatedAt,
+			&song.Album, &song.Year, &genre)
+		if err != nil {
+			continue
+		}
+
+		if genre.Valid {
+			song.Genre = genre.String
+		}
+
+		// Get primary and featured artists
+		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
+		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
+
+		songs = append(songs, song)
+	}
+
+	return songs, nil
+}
+
+// GetArtistsBySongID gets artists for a song filtered by is_primary
+func GetArtistsBySongID(songID int, isPrimary bool) ([]Artist, error) {
+	query := `
+		SELECT a.id, a.name, a.sort_name
+		FROM artists a
+		INNER JOIN song_artists sa ON a.id = sa.artist_id
+		WHERE sa.song_id = ? AND sa.is_primary = ?
+		ORDER BY sa.position
+	`
+
+	rows, err := DB.Query(query, songID, isPrimary)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var artists []Artist
+	for rows.Next() {
+		var artist Artist
+		err := rows.Scan(&artist.ID, &artist.Name, &artist.SortName)
+		if err != nil {
+			continue
+		}
+		artists = append(artists, artist)
+	}
+
+	return artists, nil
+}
+
+// SearchSongs searches for songs by title, artist, or album
+func SearchSongs(searchQuery string) ([]Song, error) {
+	query := `
+		SELECT DISTINCT s.id, s.path, s.title, s.album_id, s.track_number,
+			   s.duration, s.created_at,
+			   al.name, al.year, al.genre
+		FROM songs s
+		INNER JOIN albums al ON s.album_id = al.id
+		LEFT JOIN song_artists sa ON s.id = sa.song_id
+		LEFT JOIN artists a ON sa.artist_id = a.id
+		WHERE s.title LIKE ? OR a.name LIKE ? OR al.name LIKE ?
+		ORDER BY al.year, al.name, s.track_number
+	`
+
+	searchPattern := "%" + strings.ToLower(searchQuery) + "%"
+	rows, err := DB.Query(query, searchPattern, searchPattern, searchPattern)
+	if err != nil {
+		return nil, fmt.Errorf("failed to search songs: %w", err)
+	}
+	defer rows.Close()
+
+	var songs []Song
+	for rows.Next() {
+		var song Song
+		var genre sql.NullString
+
+		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
+			&song.TrackNumber, &song.Duration, &song.CreatedAt,
+			&song.Album, &song.Year, &genre)
+		if err != nil {
+			continue
+		}
+
+		if genre.Valid {
+			song.Genre = genre.String
+		}
+
+		// Get primary and featured artists
+		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
+		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
+
+		songs = append(songs, song)
+	}
+
+	return songs, nil
+}
+
+// GetFeaturedSongsByArtistName returns songs where the artist is featured (not primary)
+func GetFeaturedSongsByArtistName(artistName string) ([]Song, error) {
+	query := `
+		SELECT DISTINCT s.id, s.path, s.title, s.album_id, s.track_number,
+			   s.duration, s.created_at,
+			   al.name, al.year, al.genre
+		FROM songs s
+		INNER JOIN albums al ON s.album_id = al.id
+		INNER JOIN song_artists sa ON s.id = sa.song_id
+		INNER JOIN artists a ON sa.artist_id = a.id
+		WHERE a.name = ? AND sa.is_primary = 0
+		ORDER BY al.year, al.name, s.track_number
+	`
+
+	rows, err := DB.Query(query, artistName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query featured songs: %w", err)
+	}
+	defer rows.Close()
+
+	var songs []Song
+	for rows.Next() {
+		var song Song
+		var genre sql.NullString
+
+		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
+			&song.TrackNumber, &song.Duration, &song.CreatedAt,
+			&song.Album, &song.Year, &genre)
+		if err != nil {
+			continue
+		}
+
+		if genre.Valid {
+			song.Genre = genre.String
+		}
+
+		// Get primary and featured artists
+		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
+		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
+
+		songs = append(songs, song)
+	}
+
+	return songs, nil
 }

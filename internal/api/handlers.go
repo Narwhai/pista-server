@@ -13,35 +13,43 @@ import (
 
 	"github.com/dhowden/tag"
 	"github.com/gin-gonic/gin"
+	"slices"
 )
 
 func RegisterRoutes(r *gin.Engine) {
 	api := r.Group("/api")
 	{
+		// Song endpoints
 		api.GET("/songs", getSongs)
 		api.GET("/stream/:id", streamSong)
+		api.GET("/search", searchSongs)
+
+		// Album endpoints
+		api.GET("/albums", getAlbums)
+		api.GET("/albums/:artist/:album", getAlbum)
+		api.GET("/albums/search", searchAlbums)
+
+		// Artist endpoints
+		api.GET("/artists", getArtists)
+		api.GET("/artists/:name", getArtist)
+		api.GET("/artists/:name/featured-songs", getArtistFeaturedSongs)
+		api.GET("/artists/search", searchArtists)
+
+		// Artwork endpoints
 		api.GET("/artwork/:id", getArtwork)
 		api.GET("/album-artwork", getAlbumArtwork)
+		api.GET("/album-artwork/:id", getAlbumArtworkByID)
+
+		// Library management
 		api.POST("/scan", triggerScan)
-		api.GET("/search", searchSongs)
 	}
 }
 
 func getSongs(c *gin.Context) {
-	rows, err := models.DB.Query("SELECT id, path, title, artist, album_artist, artist_sort, artists, album, genre, year, track_number, duration FROM songs ORDER BY artist, album, track_number")
+	songs, err := models.GetAllSongs()
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
-	}
-	defer rows.Close()
-
-	var songs []models.Song
-	for rows.Next() {
-		var s models.Song
-		if err := rows.Scan(&s.ID, &s.Path, &s.Title, &s.Artist, &s.AlbumArtist, &s.ArtistSort, &s.Artists, &s.Album, &s.Genre, &s.Year, &s.TrackNumber, &s.Duration); err != nil {
-			continue
-		}
-		songs = append(songs, s)
 	}
 
 	c.JSON(http.StatusOK, songs)
@@ -137,11 +145,9 @@ func getArtwork(c *gin.Context) {
 		for _, entry := range entries {
 			if !entry.IsDir() {
 				ext := strings.ToLower(filepath.Ext(entry.Name()))
-				for _, imgExt := range imageExts {
-					if ext == imgExt {
-						c.File(filepath.Join(dir, entry.Name()))
-						return
-					}
+				if slices.Contains(imageExts, ext) {
+					c.File(filepath.Join(dir, entry.Name()))
+					return
 				}
 			}
 		}
@@ -160,15 +166,47 @@ func getAlbumArtwork(c *gin.Context) {
 	}
 
 	// Find any song from this album to get the directory path
+	// Updated query to work with new schema using JOINs
 	var path string
-	query := "SELECT path FROM songs WHERE album_artist = ? AND album = ? LIMIT 1"
-	err := models.DB.QueryRow(query, albumArtist, album).Scan(&path)
+	query := `
+		SELECT s.path 
+		FROM songs s
+		INNER JOIN albums al ON s.album_id = al.id
+		INNER JOIN album_artists aa ON al.id = aa.album_id
+		INNER JOIN artists a ON aa.artist_id = a.id
+		WHERE al.name = ? AND a.name = ?
+		LIMIT 1
+	`
+	err := models.DB.QueryRow(query, album, albumArtist).Scan(&path)
 	if err != nil {
 		c.Status(http.StatusNotFound)
 		return
 	}
 
-	dir := filepath.Dir(path)
+	serveAlbumArtworkFromPath(c, path)
+}
+
+func getAlbumArtworkByID(c *gin.Context) {
+	idStr := c.Param("id")
+	id, err := strconv.Atoi(idStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid album ID"})
+		return
+	}
+
+	// Find any song from this album to get the directory path
+	var path string
+	err = models.DB.QueryRow("SELECT path FROM songs WHERE album_id = ? LIMIT 1", id).Scan(&path)
+	if err != nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+
+	serveAlbumArtworkFromPath(c, path)
+}
+
+func serveAlbumArtworkFromPath(c *gin.Context, songPath string) {
+	dir := filepath.Dir(songPath)
 
 	// Preferred cover filenames (case-insensitive)
 	preferredNames := []string{"cover", "folder", "album", "front"}
@@ -197,29 +235,23 @@ func getAlbumArtwork(c *gin.Context) {
 		for _, entry := range entries {
 			if !entry.IsDir() {
 				ext := strings.ToLower(filepath.Ext(entry.Name()))
-				for _, imgExt := range imageExts {
-					if ext == imgExt {
-						c.File(filepath.Join(dir, entry.Name()))
-						return
-					}
+				if slices.Contains(imageExts, ext) {
+					c.File(filepath.Join(dir, entry.Name()))
+					return
 				}
 			}
 		}
 	}
 
-	// No folder images found, try embedded artwork from any song in the album
-	var songPath string
-	err = models.DB.QueryRow(query, albumArtist, album).Scan(&songPath)
+	// No folder images found, try embedded artwork from any song
+	f, err := os.Open(songPath)
 	if err == nil {
-		f, err := os.Open(songPath)
-		if err == nil {
-			defer f.Close()
-			m, err := tag.ReadFrom(f)
-			if err == nil && m.Picture() != nil {
-				picture := m.Picture()
-				c.Data(http.StatusOK, picture.MIMEType, picture.Data)
-				return
-			}
+		defer f.Close()
+		m, err := tag.ReadFrom(f)
+		if err == nil && m.Picture() != nil {
+			picture := m.Picture()
+			c.Data(http.StatusOK, picture.MIMEType, picture.Data)
+			return
 		}
 	}
 
@@ -244,27 +276,140 @@ func triggerScan(c *gin.Context) {
 
 func searchSongs(c *gin.Context) {
 	query := c.Query("q")
-	sqlQuery := `
-		SELECT id, path, title, artist, album_artist, artist_sort, artists, album, genre, year, track_number, duration 
-		FROM songs 
-		WHERE title LIKE ? OR artist LIKE ? OR album LIKE ?
-		ORDER BY artist, album
-	`
-	wildcard := "%" + query + "%"
-	rows, err := models.DB.Query(sqlQuery, wildcard, wildcard, wildcard)
+	if query == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Query parameter 'q' is required"})
+		return
+	}
+
+	songs, err := models.SearchSongs(query)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
-	defer rows.Close()
 
-	var songs []models.Song
-	for rows.Next() {
-		var s models.Song
-		if err := rows.Scan(&s.ID, &s.Path, &s.Title, &s.Artist, &s.AlbumArtist, &s.ArtistSort, &s.Artists, &s.Album, &s.Genre, &s.Year, &s.TrackNumber, &s.Duration); err != nil {
-			continue
+	c.JSON(http.StatusOK, songs)
+}
+
+// Album handlers
+
+func getAlbums(c *gin.Context) {
+	artist := c.Query("artist")
+
+	var albums []models.AlbumSummary
+	var err error
+
+	if artist != "" {
+		// Get albums for specific artist
+		albums, err = models.GetAlbumsByArtist(artist)
+	} else {
+		// Get all albums
+		albums, err = models.GetAllAlbums()
+	}
+
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, albums)
+}
+
+func getAlbum(c *gin.Context) {
+	artist := c.Param("artist")
+	albumName := c.Param("album")
+
+	album, err := models.GetAlbumByArtistAndName(artist, albumName)
+	if err != nil {
+		if err.Error() == "album not found" {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Album not found"})
+			return
 		}
-		songs = append(songs, s)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, album)
+}
+
+func searchAlbums(c *gin.Context) {
+	query := c.Query("q")
+	if query == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Query parameter 'q' is required"})
+		return
+	}
+
+	albums, err := models.SearchAlbums(query)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, albums)
+}
+
+// Artist handlers
+
+func getArtists(c *gin.Context) {
+	genre := c.Query("genre")
+
+	var artists []models.ArtistSummary
+	var err error
+
+	if genre != "" {
+		// Get artists by genre
+		artists, err = models.GetArtistsByGenre(genre)
+	} else {
+		// Get all artists
+		artists, err = models.GetAllArtists()
+	}
+
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, artists)
+}
+
+func getArtist(c *gin.Context) {
+	name := c.Param("name")
+
+	artist, err := models.GetArtistByName(name)
+	if err != nil {
+		if err.Error() == "artist not found" {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Artist not found"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, artist)
+}
+
+func searchArtists(c *gin.Context) {
+	query := c.Query("q")
+	if query == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Query parameter 'q' is required"})
+		return
+	}
+
+	artists, err := models.SearchArtists(query)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, artists)
+}
+
+func getArtistFeaturedSongs(c *gin.Context) {
+	name := c.Param("name")
+
+	songs, err := models.GetFeaturedSongsByArtistName(name)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
 	}
 
 	c.JSON(http.StatusOK, songs)

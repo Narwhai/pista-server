@@ -15,28 +15,87 @@ func InitDB() error {
 		return err
 	}
 
+	// Enable foreign key constraints
+	_, err = DB.Exec("PRAGMA foreign_keys = ON")
+	if err != nil {
+		return err
+	}
+
+	// Create fresh schema with junction tables
+	if err := createJunctionTableSchema(); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func createJunctionTableSchema() error {
 	schema := `
+	-- Artists table
+	CREATE TABLE IF NOT EXISTS artists (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT UNIQUE NOT NULL,
+		sort_name TEXT NOT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_artist_name ON artists(name);
+	CREATE INDEX IF NOT EXISTS idx_artist_sort_name ON artists(sort_name);
+
+	-- Albums table (no artist_id column)
+	CREATE TABLE IF NOT EXISTS albums (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL,
+		year INTEGER,
+		genre TEXT,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_album_name ON albums(name);
+	CREATE INDEX IF NOT EXISTS idx_album_year ON albums(year);
+
+	-- Songs table (no artist_id, no featured_artists columns)
 	CREATE TABLE IF NOT EXISTS songs (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		path TEXT UNIQUE NOT NULL,
 		title TEXT,
-		artist TEXT,
-		album_artist TEXT,
-		artist_sort TEXT,
-		artists TEXT,
-		album TEXT,
-		genre TEXT,
-		year INTEGER,
+		album_id INTEGER NOT NULL,
 		track_number INTEGER,
 		duration INTEGER,
-		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE
 	);
-	CREATE INDEX IF NOT EXISTS idx_artist ON songs(artist);
-	CREATE INDEX IF NOT EXISTS idx_album_artist ON songs(album_artist);
-	CREATE INDEX IF NOT EXISTS idx_artist_sort ON songs(artist_sort);
-	CREATE INDEX IF NOT EXISTS idx_album ON songs(album);
-	CREATE INDEX IF NOT EXISTS idx_title ON songs(title);
+	CREATE INDEX IF NOT EXISTS idx_song_title ON songs(title);
+	CREATE INDEX IF NOT EXISTS idx_song_album_id ON songs(album_id);
+	CREATE INDEX IF NOT EXISTS idx_song_track_number ON songs(track_number);
+
+	-- Album-Artist junction table
+	CREATE TABLE IF NOT EXISTS album_artists (
+		album_id INTEGER NOT NULL,
+		artist_id INTEGER NOT NULL,
+		position INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (album_id, artist_id),
+		FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE,
+		FOREIGN KEY (artist_id) REFERENCES artists(id) ON DELETE CASCADE
+	);
+	CREATE INDEX IF NOT EXISTS idx_album_artists_album_id ON album_artists(album_id);
+	CREATE INDEX IF NOT EXISTS idx_album_artists_artist_id ON album_artists(artist_id);
+
+	-- Song-Artist junction table
+	CREATE TABLE IF NOT EXISTS song_artists (
+		song_id INTEGER NOT NULL,
+		artist_id INTEGER NOT NULL,
+		is_primary BOOLEAN NOT NULL DEFAULT 1,
+		position INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (song_id, artist_id),
+		FOREIGN KEY (song_id) REFERENCES songs(id) ON DELETE CASCADE,
+		FOREIGN KEY (artist_id) REFERENCES artists(id) ON DELETE CASCADE
+	);
+	CREATE INDEX IF NOT EXISTS idx_song_artists_song_id ON song_artists(song_id);
+	CREATE INDEX IF NOT EXISTS idx_song_artists_artist_id ON song_artists(artist_id);
+	CREATE INDEX IF NOT EXISTS idx_song_artists_is_primary ON song_artists(is_primary);
 	`
-	_, err = DB.Exec(schema)
+
+	_, err := DB.Exec(schema)
 	return err
 }
