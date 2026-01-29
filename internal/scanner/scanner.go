@@ -71,13 +71,16 @@ func processFile(path string) {
 	genre := m.Genre()
 	year := m.Year()
 
-	// Extract featured artists from metadata
-	var featuredArtists string
+	// Extract all artists from metadata (ARTISTS field contains ALL artists, not just featured)
+	var allArtistsString string
 	if raw := m.Raw(); raw != nil {
+		// Try both uppercase and lowercase variants of ARTISTS field
 		if val, ok := raw["ARTISTS"]; ok {
-			featuredArtists = fmt.Sprint(val)
+			allArtistsString = fmt.Sprint(val)
+		} else if val, ok := raw["artists"]; ok { // lowercase variant
+			allArtistsString = fmt.Sprint(val)
 		} else if val, ok := raw["TPE1"]; ok { // ID3v2
-			featuredArtists = fmt.Sprint(val)
+			allArtistsString = fmt.Sprint(val)
 		}
 	}
 
@@ -125,17 +128,66 @@ func processFile(path string) {
 
 	songID, _ := result.LastInsertId()
 
-	log.Printf("Scanned: %s by %s - Duration: %d seconds", title, albumArtist, duration)
+	// Determine primary vs featured artists
+	var primaryArtistIDs []int
+	var featuredArtistIDs []int
+
+	if allArtistsString != "" {
+		// Parse all artists from ARTISTS field (semicolon-separated)
+		allArtistNames := strings.Split(allArtistsString, ";")
+
+		// Create a map of album artist names for quick lookup (case-insensitive)
+		albumArtistNameMap := make(map[string]bool)
+		for _, id := range albumArtistIDs {
+			// Get artist name by ID
+			var artistName string
+			err := models.DB.QueryRow("SELECT name FROM artists WHERE id = ?", id).Scan(&artistName)
+			if err == nil {
+				// Store in lowercase for case-insensitive comparison
+				albumArtistNameMap[strings.ToLower(strings.TrimSpace(artistName))] = true
+			}
+		}
+
+		// Classify each artist as primary or featured
+		for _, artistName := range allArtistNames {
+			artistName = strings.TrimSpace(artistName)
+			if artistName == "" {
+				continue
+			}
+
+			// Create/get artist
+			artistID, err := models.GetOrCreateArtist(artistName, models.DeriveArtistSortName(artistName))
+			if err != nil {
+				log.Printf("Error creating artist '%s': %v", artistName, err)
+				continue
+			}
+
+			// Check if this artist is in the album artists (primary) or not (featured)
+			// Use lowercase for case-insensitive comparison
+			if albumArtistNameMap[strings.ToLower(artistName)] {
+				primaryArtistIDs = append(primaryArtistIDs, artistID)
+			} else {
+				featuredArtistIDs = append(featuredArtistIDs, artistID)
+			}
+		}
+	}
+
+	// If no artists found in ARTISTS field, use album artists as primary
+	if len(primaryArtistIDs) == 0 {
+		primaryArtistIDs = albumArtistIDs
+	}
+
+	log.Printf("Scanned: %s by %s - Duration: %d seconds (Primary: %d, Featured: %d)",
+		title, albumArtist, duration, len(primaryArtistIDs), len(featuredArtistIDs))
 
 	// Insert primary artists into song_artists
-	insertSongArtists(int(songID), albumArtistIDs, true)
+	if len(primaryArtistIDs) > 0 {
+		insertSongArtists(int(songID), primaryArtistIDs, true)
+	}
 
-	// Parse and insert featured artists if present
-	if featuredArtists != "" {
-		featuredArtistIDs, err := models.GetOrCreateArtistsFromString(featuredArtists)
-		if err == nil && len(featuredArtistIDs) > 0 {
-			insertSongArtists(int(songID), featuredArtistIDs, false)
-		}
+	// Insert featured artists if present
+	if len(featuredArtistIDs) > 0 {
+		insertSongArtists(int(songID), featuredArtistIDs, false)
 	}
 }
 
