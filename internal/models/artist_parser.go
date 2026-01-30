@@ -44,6 +44,24 @@ func SplitArtistString(artistString string) []string {
 	return []string{strings.TrimSpace(artistString)}
 }
 
+// SplitProducerEngineerString splits producer/engineer names on semicolons
+// Used for fields that use ; as the only delimiter (e.g., "Producer1; Producer2")
+func SplitProducerEngineerString(namesString string) []string {
+	if namesString == "" {
+		return []string{}
+	}
+
+	parts := strings.Split(namesString, ";")
+	var names []string
+	for _, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed != "" {
+			names = append(names, trimmed)
+		}
+	}
+	return names
+}
+
 // DeriveArtistSortName generates a sort-friendly name for an artist
 // Handles "The X", "A X", and "An X" patterns.
 // All other names are kept as-is (no "LastName, FirstName" transformation)

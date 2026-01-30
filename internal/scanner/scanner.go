@@ -87,12 +87,8 @@ func processFile(path string) {
 	var producerIDs, engineerIDs []int
 
 	if producerStr != "" {
-		producerNames := models.SplitArtistString(producerStr)
+		producerNames := models.SplitProducerEngineerString(producerStr)
 		for _, name := range producerNames {
-			name = strings.TrimSpace(name)
-			if name == "" {
-				continue
-			}
 			id, err := models.GetOrCreateArtist(name, models.DeriveArtistSortName(name))
 			if err != nil {
 				log.Printf("Error creating producer '%s': %v", name, err)
@@ -103,12 +99,8 @@ func processFile(path string) {
 	}
 
 	if engineerStr != "" {
-		engineerNames := models.SplitArtistString(engineerStr)
+		engineerNames := models.SplitProducerEngineerString(engineerStr)
 		for _, name := range engineerNames {
-			name = strings.TrimSpace(name)
-			if name == "" {
-				continue
-			}
 			id, err := models.GetOrCreateArtist(name, models.DeriveArtistSortName(name))
 			if err != nil {
 				log.Printf("Error creating engineer '%s': %v", name, err)
@@ -186,12 +178,32 @@ func processFile(path string) {
 
 	songID, _ := result.LastInsertId()
 
+	// If LastInsertId() returns 0, it means an UPDATE happened (not INSERT)
+	// In that case, we need to query for the existing song ID
+	if songID == 0 {
+		err := models.DB.QueryRow("SELECT id FROM songs WHERE path = ?", path).Scan(&songID)
+		if err != nil {
+			log.Printf("Error getting song ID for path %s: %v", path, err)
+			return
+		}
+	}
+
 	// Insert producers and engineers
 	if len(producerIDs) > 0 {
-		models.InsertSongProducers(int(songID), producerIDs)
+		if err := models.InsertSongProducers(int(songID), producerIDs); err != nil {
+			log.Printf("Error inserting producers for song %s: %v", title, err)
+		}
+	} else {
+		// If no producers in metadata, clear existing producer relationships
+		_, _ = models.DB.Exec("DELETE FROM song_producers WHERE song_id = ?", songID)
 	}
 	if len(engineerIDs) > 0 {
-		models.InsertSongEngineers(int(songID), engineerIDs)
+		if err := models.InsertSongEngineers(int(songID), engineerIDs); err != nil {
+			log.Printf("Error inserting engineers for song %s: %v", title, err)
+		}
+	} else {
+		// If no engineers in metadata, clear existing engineer relationships
+		_, _ = models.DB.Exec("DELETE FROM song_engineers WHERE song_id = ?", songID)
 	}
 
 	// Determine primary vs featured artists

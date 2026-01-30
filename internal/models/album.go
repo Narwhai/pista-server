@@ -321,6 +321,10 @@ func GetAlbumByID(albumID int) (*Album, error) {
 		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
 		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
 
+		// Get producers and engineers for song
+		song.Producers, _ = GetProducersBySongID(song.ID)
+		song.Engineers, _ = GetEngineersBySongID(song.ID)
+
 		songs = append(songs, song)
 	}
 
