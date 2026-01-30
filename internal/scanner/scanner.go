@@ -63,6 +63,10 @@ func processFile(path string) {
 		return
 	}
 
+	// Note: We intentionally do NOT use AlbumArtistSort from metadata
+	// because it often contains "LastName, FirstName" patterns we don't want.
+	// Instead, we always derive sort names using our own logic in DeriveArtistSortName.
+
 	albumName := m.Album()
 	if albumName == "" {
 		albumName = "Unknown Album"
@@ -70,6 +74,49 @@ func processFile(path string) {
 
 	genre := m.Genre()
 	year := m.Year()
+
+	// Extract new metadata fields
+	producerStr := m.Producer()
+	engineerStr := m.Engineer()
+	label := m.Label()
+	releaseType := m.ReleaseType()
+	originalDate := m.OriginalDate()
+	discNum, totalDiscs := m.Disc()
+
+	// Parse producers and engineers
+	var producerIDs, engineerIDs []int
+
+	if producerStr != "" {
+		producerNames := models.SplitArtistString(producerStr)
+		for _, name := range producerNames {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				continue
+			}
+			id, err := models.GetOrCreateArtist(name, models.DeriveArtistSortName(name))
+			if err != nil {
+				log.Printf("Error creating producer '%s': %v", name, err)
+				continue
+			}
+			producerIDs = append(producerIDs, id)
+		}
+	}
+
+	if engineerStr != "" {
+		engineerNames := models.SplitArtistString(engineerStr)
+		for _, name := range engineerNames {
+			name = strings.TrimSpace(name)
+			if name == "" {
+				continue
+			}
+			id, err := models.GetOrCreateArtist(name, models.DeriveArtistSortName(name))
+			if err != nil {
+				log.Printf("Error creating engineer '%s': %v", name, err)
+				continue
+			}
+			engineerIDs = append(engineerIDs, id)
+		}
+	}
 
 	// Extract all artists from metadata (ARTISTS field contains ALL artists, not just featured)
 	var allArtistsString string
@@ -88,38 +135,49 @@ func processFile(path string) {
 	duration := getDuration(path)
 
 	// Parse album artist string into individual artists
-	albumArtistIDs, err := models.GetOrCreateArtistsFromString(albumArtist)
+	// Pass empty sort name to always derive using our logic (no "LastName, FirstName" transformation)
+	albumArtistIDs, err := models.GetOrCreateArtistsFromStringWithSort(albumArtist, "")
 	if err != nil || len(albumArtistIDs) == 0 {
 		log.Printf("Error parsing album artists '%s': %v", albumArtist, err)
 		return
 	}
 
-	// Get or create album with multiple artists
-	albumID, err := models.GetOrCreateAlbum(albumName, albumArtistIDs, year, genre)
+	// Get or create album with multiple artists and new metadata fields
+	albumID, err := models.GetOrCreateAlbum(albumName, albumArtistIDs, year, genre, label, releaseType, originalDate, totalDiscs)
 	if err != nil {
 		log.Printf("Error creating/getting album %s: %v", albumName, err)
 		return
 	}
 
-	// Create song record (no artist_id, no featured_artists)
+	// Create song record with new metadata fields
 	song := models.DbSong{
-		Path:        path,
-		Title:       title,
-		AlbumID:     albumID,
-		TrackNumber: track,
-		Duration:    duration,
-		CreatedAt:   time.Now(),
+		Path:         path,
+		Title:        title,
+		AlbumID:      albumID,
+		TrackNumber:  track,
+		Duration:     duration,
+		DiscNumber:   discNum,
+		TotalDiscs:   totalDiscs,
+		OriginalDate: originalDate,
+		RecordLabel:  label,
+		ReleaseType:  releaseType,
+		CreatedAt:    time.Now(),
 	}
 
 	result, err := models.DB.Exec(`
-		INSERT INTO songs (path, title, album_id, track_number, duration, created_at)
-		VALUES (?, ?, ?, ?, ?, ?)
+		INSERT INTO songs (path, title, album_id, track_number, duration, disc_number, total_discs, original_date, record_label, release_type, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(path) DO UPDATE SET
 			title=excluded.title,
 			album_id=excluded.album_id,
 			track_number=excluded.track_number,
-			duration=excluded.duration
-	`, song.Path, song.Title, song.AlbumID, song.TrackNumber, song.Duration, song.CreatedAt)
+			duration=excluded.duration,
+			disc_number=excluded.disc_number,
+			total_discs=excluded.total_discs,
+			original_date=excluded.original_date,
+			record_label=excluded.record_label,
+			release_type=excluded.release_type
+	`, song.Path, song.Title, song.AlbumID, song.TrackNumber, song.Duration, song.DiscNumber, song.TotalDiscs, song.OriginalDate, song.RecordLabel, song.ReleaseType, song.CreatedAt)
 
 	if err != nil {
 		log.Printf("Error inserting song: %v", err)
@@ -127,6 +185,14 @@ func processFile(path string) {
 	}
 
 	songID, _ := result.LastInsertId()
+
+	// Insert producers and engineers
+	if len(producerIDs) > 0 {
+		models.InsertSongProducers(int(songID), producerIDs)
+	}
+	if len(engineerIDs) > 0 {
+		models.InsertSongEngineers(int(songID), engineerIDs)
+	}
 
 	// Determine primary vs featured artists
 	var primaryArtistIDs []int

@@ -45,12 +45,8 @@ func SplitArtistString(artistString string) []string {
 }
 
 // DeriveArtistSortName generates a sort-friendly name for an artist
-// Examples:
-//
-//	"The Beatles" -> "Beatles, The"
-//	"A Tribe Called Quest" -> "Tribe Called Quest, A"
-//	"John Smith" -> "Smith, John" (if has first/last name pattern)
-//	"deadmau5" -> "deadmau5" (keep as-is for stage names)
+// Handles "The X", "A X", and "An X" patterns.
+// All other names are kept as-is (no "LastName, FirstName" transformation)
 func DeriveArtistSortName(name string) string {
 	trimmed := strings.TrimSpace(name)
 
@@ -80,49 +76,40 @@ func DeriveArtistSortName(name string) string {
 		return rest + ", An"
 	}
 
-	// Check if it looks like "FirstName LastName" (2 words, both capitalized)
-	// But avoid stage names with special characters like "A$AP Rocky"
-	parts := strings.Fields(trimmed)
-	if len(parts) == 2 {
-		first, last := parts[0], parts[1]
-		// Check if both words are "normal" (only letters, no special chars)
-		firstIsNormal := len(first) > 0 && isAllLetters(first)
-		lastIsNormal := len(last) > 0 && isAllLetters(last)
-
-		// Both start with uppercase letter and are normal words = likely real name
-		if firstIsNormal && lastIsNormal &&
-			unicode.IsUpper(rune(first[0])) && unicode.IsUpper(rune(last[0])) {
-			return last + ", " + first
-		}
-	}
-
-	// Default: use name as-is for stage names, single words, etc.
+	// Default: use name as-is
 	return trimmed
-}
-
-// isAllLetters checks if a string contains only letters (no special characters)
-func isAllLetters(s string) bool {
-	for _, r := range s {
-		if !unicode.IsLetter(r) {
-			return false
-		}
-	}
-	return true
 }
 
 // GetOrCreateArtistsFromString parses an artist string and creates/retrieves artist IDs
 // Returns array of artist IDs in the order they appear
 func GetOrCreateArtistsFromString(artistString string) ([]int, error) {
+	return GetOrCreateArtistsFromStringWithSort(artistString, "")
+}
+
+// GetOrCreateArtistsFromStringWithSort parses an artist string and creates/retrieves artist IDs
+// with optional sort name for single-artist cases. For multiple artists, derives sort names.
+// Returns array of artist IDs in the order they appear.
+func GetOrCreateArtistsFromStringWithSort(artistString string, sortName string) ([]int, error) {
 	artistNames := SplitArtistString(artistString)
 	var artistIDs []int
 
-	for _, name := range artistNames {
-		sortName := DeriveArtistSortName(name)
-		id, err := GetOrCreateArtist(name, sortName)
+	// If we have a single artist and a sort name is provided, use it
+	if len(artistNames) == 1 && sortName != "" {
+		id, err := GetOrCreateArtist(artistNames[0], sortName)
 		if err != nil {
 			return nil, err
 		}
 		artistIDs = append(artistIDs, id)
+	} else {
+		// Multiple artists or no sort name provided - derive sort names for each
+		for _, name := range artistNames {
+			derivedSortName := DeriveArtistSortName(name)
+			id, err := GetOrCreateArtist(name, derivedSortName)
+			if err != nil {
+				return nil, err
+			}
+			artistIDs = append(artistIDs, id)
+		}
 	}
 
 	return artistIDs, nil

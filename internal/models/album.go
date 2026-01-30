@@ -17,30 +17,38 @@ type DbAlbum struct {
 
 // Album represents an album with its metadata and songs
 type Album struct {
-	ID         int      `json:"id"`
-	Name       string   `json:"name"`
-	Artists    []Artist `json:"artists"`
-	Year       int      `json:"year"`
-	Genre      string   `json:"genre"`
-	TrackCount int      `json:"track_count"`
-	Duration   int      `json:"duration"` // Total duration in seconds
-	Songs      []Song   `json:"songs,omitempty"`
+	ID           int      `json:"id"`
+	Name         string   `json:"name"`
+	Artists      []Artist `json:"artists"`
+	Year         int      `json:"year"`
+	Genre        string   `json:"genre"`
+	TrackCount   int      `json:"track_count"`
+	Duration     int      `json:"duration"` // Total duration in seconds
+	Songs        []Song   `json:"songs,omitempty"`
+	RecordLabel  string   `json:"record_label,omitempty"`
+	ReleaseType  string   `json:"release_type,omitempty"`
+	OriginalDate string   `json:"original_date,omitempty"`
+	TotalDiscs   int      `json:"total_discs,omitempty"`
 }
 
 // AlbumSummary represents album metadata without the full song list
 type AlbumSummary struct {
-	ID         int      `json:"id"`
-	Name       string   `json:"name"`
-	Artists    []Artist `json:"artists"`
-	Year       int      `json:"year"`
-	Genre      string   `json:"genre"`
-	TrackCount int      `json:"track_count"`
-	Duration   int      `json:"duration"`
+	ID           int      `json:"id"`
+	Name         string   `json:"name"`
+	Artists      []Artist `json:"artists"`
+	Year         int      `json:"year"`
+	Genre        string   `json:"genre"`
+	TrackCount   int      `json:"track_count"`
+	Duration     int      `json:"duration"`
+	RecordLabel  string   `json:"record_label,omitempty"`
+	ReleaseType  string   `json:"release_type,omitempty"`
+	OriginalDate string   `json:"original_date,omitempty"`
+	TotalDiscs   int      `json:"total_discs,omitempty"`
 }
 
 // GetOrCreateAlbum finds an existing album or creates a new one
 // Album uniqueness is determined by name + artist combination (order-independent)
-func GetOrCreateAlbum(name string, artistIDs []int, year int, genre string) (int, error) {
+func GetOrCreateAlbum(name string, artistIDs []int, year int, genre, recordLabel, releaseType, originalDate string, totalDiscs int) (int, error) {
 	if name == "" {
 		return 0, fmt.Errorf("album name cannot be empty")
 	}
@@ -55,16 +63,20 @@ func GetOrCreateAlbum(name string, artistIDs []int, year int, genre string) (int
 		_, _ = DB.Exec(`
 			UPDATE albums 
 			SET year = CASE WHEN (year IS NULL OR year = 0) AND ? > 0 THEN ? ELSE year END,
-				genre = CASE WHEN (genre IS NULL OR genre = '') AND ? != '' THEN ? ELSE genre END
+				genre = CASE WHEN (genre IS NULL OR genre = '') AND ? != '' THEN ? ELSE genre END,
+				record_label = CASE WHEN (record_label IS NULL OR record_label = '') AND ? != '' THEN ? ELSE record_label END,
+				release_type = CASE WHEN (release_type IS NULL OR release_type = '') AND ? != '' THEN ? ELSE release_type END,
+				original_date = CASE WHEN (original_date IS NULL OR original_date = '') AND ? != '' THEN ? ELSE original_date END,
+				total_discs = CASE WHEN (total_discs IS NULL OR total_discs = 0) AND ? > 0 THEN ? ELSE total_discs END
 			WHERE id = ?
-		`, year, year, genre, genre, existingAlbumID)
+		`, year, year, genre, genre, recordLabel, recordLabel, releaseType, releaseType, originalDate, originalDate, totalDiscs, totalDiscs, existingAlbumID)
 		return existingAlbumID, nil
 	}
 
 	// Create new album
 	result, err := DB.Exec(
-		"INSERT INTO albums (name, year, genre) VALUES (?, ?, ?)",
-		name, year, genre,
+		"INSERT INTO albums (name, year, genre, record_label, release_type, original_date, total_discs) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		name, year, genre, recordLabel, releaseType, originalDate, totalDiscs,
 	)
 	if err != nil {
 		return 0, fmt.Errorf("failed to insert album: %w", err)
@@ -157,7 +169,7 @@ func artistSetsMatch(a, b []int) bool {
 // GetAllAlbums retrieves all albums with summary information
 func GetAllAlbums() ([]AlbumSummary, error) {
 	query := `
-		SELECT al.id, al.name, al.year, al.genre,
+		SELECT al.id, al.name, al.year, al.genre, al.record_label, al.release_type, al.original_date, al.total_discs,
 			   COUNT(DISTINCT s.id) as track_count,
 			   COALESCE(SUM(s.duration), 0) as total_duration
 		FROM albums al
@@ -175,9 +187,10 @@ func GetAllAlbums() ([]AlbumSummary, error) {
 	var albums []AlbumSummary
 	for rows.Next() {
 		var album AlbumSummary
-		var genre sql.NullString
+		var genre, recordLabel, releaseType, originalDate sql.NullString
+		var totalDiscs sql.NullInt64
 
-		err := rows.Scan(&album.ID, &album.Name, &album.Year, &genre,
+		err := rows.Scan(&album.ID, &album.Name, &album.Year, &genre, &recordLabel, &releaseType, &originalDate, &totalDiscs,
 			&album.TrackCount, &album.Duration)
 		if err != nil {
 			continue
@@ -185,6 +198,18 @@ func GetAllAlbums() ([]AlbumSummary, error) {
 
 		if genre.Valid {
 			album.Genre = genre.String
+		}
+		if recordLabel.Valid {
+			album.RecordLabel = recordLabel.String
+		}
+		if releaseType.Valid {
+			album.ReleaseType = releaseType.String
+		}
+		if originalDate.Valid {
+			album.OriginalDate = originalDate.String
+		}
+		if totalDiscs.Valid {
+			album.TotalDiscs = int(totalDiscs.Int64)
 		}
 
 		// Get artists for this album
@@ -229,13 +254,14 @@ func GetArtistsByAlbumID(albumID int) ([]Artist, error) {
 func GetAlbumByID(albumID int) (*Album, error) {
 	// Get album metadata
 	var album Album
-	var genre sql.NullString
+	var genre, recordLabel, releaseType, originalDate sql.NullString
+	var totalDiscs sql.NullInt64
 
 	err := DB.QueryRow(`
-		SELECT id, name, year, genre
+		SELECT id, name, year, genre, record_label, release_type, original_date, total_discs
 		FROM albums
 		WHERE id = ?
-	`, albumID).Scan(&album.ID, &album.Name, &album.Year, &genre)
+	`, albumID).Scan(&album.ID, &album.Name, &album.Year, &genre, &recordLabel, &releaseType, &originalDate, &totalDiscs)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("album not found")
@@ -245,6 +271,18 @@ func GetAlbumByID(albumID int) (*Album, error) {
 
 	if genre.Valid {
 		album.Genre = genre.String
+	}
+	if recordLabel.Valid {
+		album.RecordLabel = recordLabel.String
+	}
+	if releaseType.Valid {
+		album.ReleaseType = releaseType.String
+	}
+	if originalDate.Valid {
+		album.OriginalDate = originalDate.String
+	}
+	if totalDiscs.Valid {
+		album.TotalDiscs = int(totalDiscs.Int64)
 	}
 
 	// Get artists
@@ -326,7 +364,7 @@ func GetAlbumByArtistAndName(artistName, albumName string) (*Album, error) {
 // GetAlbumsByArtistID retrieves all albums for a specific artist
 func GetAlbumsByArtistID(artistID int) ([]AlbumSummary, error) {
 	query := `
-		SELECT DISTINCT al.id, al.name, al.year, al.genre,
+		SELECT DISTINCT al.id, al.name, al.year, al.genre, al.record_label, al.release_type, al.original_date, al.total_discs,
 			   COUNT(DISTINCT s.id) as track_count,
 			   COALESCE(SUM(s.duration), 0) as total_duration
 		FROM albums al
@@ -346,9 +384,10 @@ func GetAlbumsByArtistID(artistID int) ([]AlbumSummary, error) {
 	var albums []AlbumSummary
 	for rows.Next() {
 		var album AlbumSummary
-		var genre sql.NullString
+		var genre, recordLabel, releaseType, originalDate sql.NullString
+		var totalDiscs sql.NullInt64
 
-		err := rows.Scan(&album.ID, &album.Name, &album.Year, &genre,
+		err := rows.Scan(&album.ID, &album.Name, &album.Year, &genre, &recordLabel, &releaseType, &originalDate, &totalDiscs,
 			&album.TrackCount, &album.Duration)
 		if err != nil {
 			continue
@@ -356,6 +395,18 @@ func GetAlbumsByArtistID(artistID int) ([]AlbumSummary, error) {
 
 		if genre.Valid {
 			album.Genre = genre.String
+		}
+		if recordLabel.Valid {
+			album.RecordLabel = recordLabel.String
+		}
+		if releaseType.Valid {
+			album.ReleaseType = releaseType.String
+		}
+		if originalDate.Valid {
+			album.OriginalDate = originalDate.String
+		}
+		if totalDiscs.Valid {
+			album.TotalDiscs = int(totalDiscs.Int64)
 		}
 
 		// Get artists
@@ -370,7 +421,7 @@ func GetAlbumsByArtistID(artistID int) ([]AlbumSummary, error) {
 // GetAlbumsByArtist retrieves all albums for a specific artist by name
 func GetAlbumsByArtist(artistName string) ([]AlbumSummary, error) {
 	query := `
-		SELECT DISTINCT al.id, al.name, al.year, al.genre,
+		SELECT DISTINCT al.id, al.name, al.year, al.genre, al.record_label, al.release_type, al.original_date, al.total_discs,
 			   COUNT(DISTINCT s.id) as track_count,
 			   COALESCE(SUM(s.duration), 0) as total_duration
 		FROM albums al
@@ -391,9 +442,10 @@ func GetAlbumsByArtist(artistName string) ([]AlbumSummary, error) {
 	var albums []AlbumSummary
 	for rows.Next() {
 		var album AlbumSummary
-		var genre sql.NullString
+		var genre, recordLabel, releaseType, originalDate sql.NullString
+		var totalDiscs sql.NullInt64
 
-		err := rows.Scan(&album.ID, &album.Name, &album.Year, &genre,
+		err := rows.Scan(&album.ID, &album.Name, &album.Year, &genre, &recordLabel, &releaseType, &originalDate, &totalDiscs,
 			&album.TrackCount, &album.Duration)
 		if err != nil {
 			continue
@@ -401,6 +453,18 @@ func GetAlbumsByArtist(artistName string) ([]AlbumSummary, error) {
 
 		if genre.Valid {
 			album.Genre = genre.String
+		}
+		if recordLabel.Valid {
+			album.RecordLabel = recordLabel.String
+		}
+		if releaseType.Valid {
+			album.ReleaseType = releaseType.String
+		}
+		if originalDate.Valid {
+			album.OriginalDate = originalDate.String
+		}
+		if totalDiscs.Valid {
+			album.TotalDiscs = int(totalDiscs.Int64)
 		}
 
 		// Get artists
@@ -412,10 +476,86 @@ func GetAlbumsByArtist(artistName string) ([]AlbumSummary, error) {
 	return albums, nil
 }
 
+// GetAlbumsWhereArtistIsProducer returns albums where the artist is a producer but NOT the album artist
+func GetAlbumsWhereArtistIsProducer(artistName string) ([]Album, error) {
+	query := `
+		SELECT DISTINCT al.id FROM albums al
+		INNER JOIN songs s ON al.id = s.album_id
+		INNER JOIN song_producers sp ON s.id = sp.song_id
+		INNER JOIN artists a ON sp.artist_id = a.id
+		WHERE a.name = ?
+		AND al.id NOT IN (
+			SELECT aa.album_id FROM album_artists aa
+			INNER JOIN artists a2 ON aa.artist_id = a2.id
+			WHERE a2.name = ?
+		)
+	`
+
+	rows, err := DB.Query(query, artistName, artistName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query albums where artist is producer: %w", err)
+	}
+	defer rows.Close()
+
+	var albums []Album
+	for rows.Next() {
+		var albumID int
+		if err := rows.Scan(&albumID); err != nil {
+			continue
+		}
+
+		album, err := GetAlbumByID(albumID)
+		if err != nil {
+			continue
+		}
+		albums = append(albums, *album)
+	}
+
+	return albums, nil
+}
+
+// GetAlbumsWhereArtistIsEngineer returns albums where the artist is an engineer but NOT the album artist
+func GetAlbumsWhereArtistIsEngineer(artistName string) ([]Album, error) {
+	query := `
+		SELECT DISTINCT al.id FROM albums al
+		INNER JOIN songs s ON al.id = s.album_id
+		INNER JOIN song_engineers se ON s.id = se.song_id
+		INNER JOIN artists a ON se.artist_id = a.id
+		WHERE a.name = ?
+		AND al.id NOT IN (
+			SELECT aa.album_id FROM album_artists aa
+			INNER JOIN artists a2 ON aa.artist_id = a2.id
+			WHERE a2.name = ?
+		)
+	`
+
+	rows, err := DB.Query(query, artistName, artistName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query albums where artist is engineer: %w", err)
+	}
+	defer rows.Close()
+
+	var albums []Album
+	for rows.Next() {
+		var albumID int
+		if err := rows.Scan(&albumID); err != nil {
+			continue
+		}
+
+		album, err := GetAlbumByID(albumID)
+		if err != nil {
+			continue
+		}
+		albums = append(albums, *album)
+	}
+
+	return albums, nil
+}
+
 // SearchAlbums searches for albums by name
 func SearchAlbums(searchQuery string) ([]AlbumSummary, error) {
 	query := `
-		SELECT DISTINCT al.id, al.name, al.year, al.genre,
+		SELECT DISTINCT al.id, al.name, al.year, al.genre, al.record_label, al.release_type, al.original_date, al.total_discs,
 			   COUNT(DISTINCT s.id) as track_count,
 			   COALESCE(SUM(s.duration), 0) as total_duration
 		FROM albums al
@@ -435,9 +575,10 @@ func SearchAlbums(searchQuery string) ([]AlbumSummary, error) {
 	var albums []AlbumSummary
 	for rows.Next() {
 		var album AlbumSummary
-		var genre sql.NullString
+		var genre, recordLabel, releaseType, originalDate sql.NullString
+		var totalDiscs sql.NullInt64
 
-		err := rows.Scan(&album.ID, &album.Name, &album.Year, &genre,
+		err := rows.Scan(&album.ID, &album.Name, &album.Year, &genre, &recordLabel, &releaseType, &originalDate, &totalDiscs,
 			&album.TrackCount, &album.Duration)
 		if err != nil {
 			continue
@@ -445,6 +586,18 @@ func SearchAlbums(searchQuery string) ([]AlbumSummary, error) {
 
 		if genre.Valid {
 			album.Genre = genre.String
+		}
+		if recordLabel.Valid {
+			album.RecordLabel = recordLabel.String
+		}
+		if releaseType.Valid {
+			album.ReleaseType = releaseType.String
+		}
+		if originalDate.Valid {
+			album.OriginalDate = originalDate.String
+		}
+		if totalDiscs.Valid {
+			album.TotalDiscs = int(totalDiscs.Int64)
 		}
 
 		// Get artists

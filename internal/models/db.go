@@ -47,6 +47,10 @@ func createJunctionTableSchema() error {
 		name TEXT NOT NULL,
 		year INTEGER,
 		genre TEXT,
+		record_label TEXT,
+		release_type TEXT,
+		original_date TEXT,
+		total_discs INTEGER,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
 	CREATE INDEX IF NOT EXISTS idx_album_name ON albums(name);
@@ -60,6 +64,11 @@ func createJunctionTableSchema() error {
 		album_id INTEGER NOT NULL,
 		track_number INTEGER,
 		duration INTEGER,
+		disc_number INTEGER,
+		total_discs INTEGER,
+		original_date TEXT,
+		record_label TEXT,
+		release_type TEXT,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE
 	);
@@ -94,6 +103,32 @@ func createJunctionTableSchema() error {
 	CREATE INDEX IF NOT EXISTS idx_song_artists_song_id ON song_artists(song_id);
 	CREATE INDEX IF NOT EXISTS idx_song_artists_artist_id ON song_artists(artist_id);
 	CREATE INDEX IF NOT EXISTS idx_song_artists_is_primary ON song_artists(is_primary);
+
+	-- Song-Producers junction table
+	CREATE TABLE IF NOT EXISTS song_producers (
+		song_id INTEGER NOT NULL,
+		artist_id INTEGER NOT NULL,
+		position INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (song_id, artist_id),
+		FOREIGN KEY (song_id) REFERENCES songs(id) ON DELETE CASCADE,
+		FOREIGN KEY (artist_id) REFERENCES artists(id) ON DELETE CASCADE
+	);
+	CREATE INDEX IF NOT EXISTS idx_song_producers_song_id ON song_producers(song_id);
+	CREATE INDEX IF NOT EXISTS idx_song_producers_artist_id ON song_producers(artist_id);
+
+	-- Song-Engineers junction table
+	CREATE TABLE IF NOT EXISTS song_engineers (
+		song_id INTEGER NOT NULL,
+		artist_id INTEGER NOT NULL,
+		position INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (song_id, artist_id),
+		FOREIGN KEY (song_id) REFERENCES songs(id) ON DELETE CASCADE,
+		FOREIGN KEY (artist_id) REFERENCES artists(id) ON DELETE CASCADE
+	);
+	CREATE INDEX IF NOT EXISTS idx_song_engineers_song_id ON song_engineers(song_id);
+	CREATE INDEX IF NOT EXISTS idx_song_engineers_artist_id ON song_engineers(artist_id);
 	`
 
 	_, err := DB.Exec(schema)

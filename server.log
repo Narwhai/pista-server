@@ -1,0 +1,488 @@
+[GIN-debug] [WARNING] Creating an Engine instance with the Logger and Recovery middleware already attached.
+
+[GIN-debug] [WARNING] Running in "debug" mode. Switch to "release" mode in production.
+ - using env:	export GIN_MODE=release
+ - using code:	gin.SetMode(gin.ReleaseMode)
+
+[GIN-debug] GET    /api/songs                --> web-music-player/internal/api.getSongs (4 handlers)
+[GIN-debug] GET    /api/stream/:id           --> web-music-player/internal/api.streamSong (4 handlers)
+[GIN-debug] GET    /api/search               --> web-music-player/internal/api.searchSongs (4 handlers)
+[GIN-debug] GET    /api/albums               --> web-music-player/internal/api.getAlbums (4 handlers)
+[GIN-debug] GET    /api/albums/detail/:id    --> web-music-player/internal/api.getAlbumByID (4 handlers)
+[GIN-debug] GET    /api/albums/:artist/:album --> web-music-player/internal/api.getAlbum (4 handlers)
+[GIN-debug] GET    /api/albums/search        --> web-music-player/internal/api.searchAlbums (4 handlers)
+[GIN-debug] GET    /api/artists              --> web-music-player/internal/api.getArtists (4 handlers)
+[GIN-debug] GET    /api/artists/:name        --> web-music-player/internal/api.getArtist (4 handlers)
+[GIN-debug] GET    /api/artists/:name/featured-songs --> web-music-player/internal/api.getArtistFeaturedSongs (4 handlers)
+[GIN-debug] GET    /api/artists/:name/as-producer --> web-music-player/internal/api.getArtistAsProducer (4 handlers)
+[GIN-debug] GET    /api/artists/:name/as-engineer --> web-music-player/internal/api.getArtistAsEngineer (4 handlers)
+[GIN-debug] GET    /api/artists/search       --> web-music-player/internal/api.searchArtists (4 handlers)
+[GIN-debug] GET    /api/artwork/:id          --> web-music-player/internal/api.getArtwork (4 handlers)
+[GIN-debug] GET    /api/album-artwork        --> web-music-player/internal/api.getAlbumArtwork (4 handlers)
+[GIN-debug] GET    /api/album-artwork/:id    --> web-music-player/internal/api.getAlbumArtworkByID (4 handlers)
+[GIN-debug] POST   /api/scan                 --> web-music-player/internal/api.triggerScan (4 handlers)
+2026/01/30 15:58:48 Server starting on port 8080
+[GIN-debug] [WARNING] You trusted all proxies, this is NOT safe. We recommend you to set a value.
+Please check https://github.com/gin-gonic/gin/blob/master/docs/doc.md#dont-trust-all-proxies for details.
+[GIN-debug] Listening and serving HTTP on :8080
+[GIN] 2026/01/30 - 15:58:53 | 200 |       89.49µs |             ::1 | POST     "/api/scan"
+readFLACTags2026/01/30 15:58:53 Scanned: Laraaji by Armand Hammer & The Alchemist - Duration: 143 seconds (Primary: 2, Featured: 0)
+readFLACTags2026/01/30 15:58:53 Scanned: Peshawar by Armand Hammer & The Alchemist - Duration: 132 seconds (Primary: 2, Featured: 0)
+readFLACTags2026/01/30 15:58:53 Scanned: Calypso Gene by Armand Hammer & The Alchemist - Duration: 177 seconds (Primary: 2, Featured: 2)
+readFLACTags2026/01/30 15:58:53 Scanned: Glue Traps by Armand Hammer & The Alchemist - Duration: 215 seconds (Primary: 2, Featured: 1)
+readFLACTags2026/01/30 15:58:53 Scanned: Scandinavia by Armand Hammer & The Alchemist - Duration: 195 seconds (Primary: 2, Featured: 0)
+readFLACTags2026/01/30 15:58:53 Scanned: Nil by Mouth by Armand Hammer & The Alchemist - Duration: 188 seconds (Primary: 2, Featured: 0)
+readFLACTags2026/01/30 15:58:53 Scanned: Dogeared by Armand Hammer & The Alchemist - Duration: 172 seconds (Primary: 2, Featured: 1)
+readFLACTags2026/01/30 15:58:53 Scanned: Crisis Phone by Armand Hammer & The Alchemist - Duration: 242 seconds (Primary: 2, Featured: 1)
+readFLACTags2026/01/30 15:58:53 Scanned: Moonbow by Armand Hammer & The Alchemist - Duration: 149 seconds (Primary: 2, Featured: 0)
+readFLACTags2026/01/30 15:58:53 Scanned: No Grabba by Armand Hammer & The Alchemist - Duration: 255 seconds (Primary: 2, Featured: 0)
+readFLACTags2026/01/30 15:58:53 Scanned: u know my body by Armand Hammer & The Alchemist - Duration: 120 seconds (Primary: 2, Featured: 0)
+readFLACTags2026/01/30 15:58:53 Scanned: Longjohns by Armand Hammer & The Alchemist - Duration: 162 seconds (Primary: 2, Featured: 2)
+readFLACTags2026/01/30 15:58:53 Scanned: California Games by Armand Hammer & The Alchemist - Duration: 193 seconds (Primary: 2, Featured: 1)
+readFLACTags2026/01/30 15:58:53 Scanned: Super Nintendo by Armand Hammer & The Alchemist - Duration: 161 seconds (Primary: 2, Featured: 0)
+readFLACTags2026/01/30 15:58:53 Scanned: A Tone in The Dark by BODY MEAT - Duration: 169 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:53 Scanned: The Mad Hatter by BODY MEAT - Duration: 227 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:53 Scanned: High Beams by BODY MEAT - Duration: 249 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: Electrische by BODY MEAT - Duration: 211 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: Focus by BODY MEAT - Duration: 235 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: Right Here by BODY MEAT - Duration: 279 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: Crystalize by BODY MEAT - Duration: 377 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: North Side by BODY MEAT - Duration: 212 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: Starchris by BODY MEAT - Duration: 244 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: Im In Pieces by BODY MEAT - Duration: 214 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: Demons by BODY MEAT - Duration: 252 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: Ōbu No Seirei (Spirit of an Orb) by BODY MEAT - Duration: 480 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: Paradise by BODY MEAT - Duration: 239 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: Twigs by BODY MEAT - Duration: 161 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: This is Something by BODY MEAT - Duration: 207 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: 4700 by BODY MEAT - Duration: 160 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: My Brother Orchestral by BODY MEAT - Duration: 211 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: ULTIMA by BODY MEAT - Duration: 159 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: Stand By by BODY MEAT - Duration: 247 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: Ghost (feat. Laraaji) by BODY MEAT - Duration: 305 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: Incomprehensible by Big Thief - Duration: 233 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: Words by Big Thief - Duration: 227 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: Los Angeles by Big Thief - Duration: 237 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: All Night All Day by Big Thief - Duration: 288 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: Double Infinity by Big Thief - Duration: 252 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:54 Scanned: No Fear by Big Thief - Duration: 418 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Grandmother by Big Thief - Duration: 360 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Happy with You by Big Thief - Duration: 266 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: How Could I Have Known by Big Thief - Duration: 288 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Bones by Crumb - Duration: 193 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Vinta by Crumb - Duration: 299 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: So Tired by Crumb - Duration: 218 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Plants by Crumb - Duration: 191 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Recently Played by Crumb - Duration: 120 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Thirty-Nine by Crumb - Duration: 279 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Locket by Crumb - Duration: 318 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Room Temperature by Faye Webster - Duration: 244 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Right Side of My Neck by Faye Webster - Duration: 153 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Hurts Me Too by Faye Webster - Duration: 201 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Pigeon by Faye Webster - Duration: 158 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Jonny by Faye Webster - Duration: 226 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Kingston by Faye Webster - Duration: 202 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Come to Atlanta by Faye Webster - Duration: 152 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: What Used to Be Mine by Faye Webster - Duration: 188 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Flowers (feat. Father) by Faye Webster - Duration: 261 seconds (Primary: 1, Featured: 1)
+readFLACTags2026/01/30 15:58:55 Scanned: Jonny (Reprise) by Faye Webster - Duration: 120 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Better Distractions by Faye Webster - Duration: 250 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: Sometimes by Faye Webster - Duration: 273 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: I Know I'm Funny haha by Faye Webster - Duration: 163 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:55 Scanned: In a Good Way by Faye Webster - Duration: 224 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: Kind Of by Faye Webster - Duration: 325 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: Cheers by Faye Webster - Duration: 195 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: Both All the Time by Faye Webster - Duration: 192 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: A Stranger  by Faye Webster - Duration: 179 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: A Dream with a Baseball Player  by Faye Webster - Duration: 221 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: Overslept (feat. mei ehara)  by Faye Webster - Duration: 209 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: Half of Me  by Faye Webster - Duration: 213 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: Thinking About You by Faye Webster - Duration: 396 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: But Not Kiss by Faye Webster - Duration: 222 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: Wanna Quit All the Time by Faye Webster - Duration: 275 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: Lego Ring by Faye Webster - Duration: 163 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: Feeling Good Today by Faye Webster - Duration: 86 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: Lifetime by Faye Webster - Duration: 306 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: He Loves Me Yeah! by Faye Webster - Duration: 170 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: Ebay Purchase History by Faye Webster - Duration: 224 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: Underdressed at the Symphony by Faye Webster - Duration: 213 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: Tttttime by Faye Webster - Duration: 150 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: COLORATURA by Ichiko Aoba - Duration: 247 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: 24° 3' 27.0" N, 123° 47' 7.5" E by Ichiko Aoba - Duration: 67 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: mazamun by Ichiko Aoba - Duration: 207 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: tower by Ichiko Aoba - Duration: 243 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: aurora by Ichiko Aoba - Duration: 123 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:56 Scanned: FLAG by Ichiko Aoba - Duration: 276 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Cochlea by Ichiko Aoba - Duration: 54 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Luciférine by Ichiko Aoba - Duration: 301 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: pirsomnia by Ichiko Aoba - Duration: 219 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: SONAR by Ichiko Aoba - Duration: 197 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Wakusei no Namida by Ichiko Aoba - Duration: 205 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: For Residue by Oneohtrix Point Never - Duration: 131 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Bumpy by Oneohtrix Point Never - Duration: 245 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Lifeworld by Oneohtrix Point Never - Duration: 227 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Measuring Ruins by Oneohtrix Point Never - Duration: 184 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Modern Lust by Oneohtrix Point Never - Duration: 303 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Fear of Symmetry by Oneohtrix Point Never - Duration: 261 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Vestigel by Oneohtrix Point Never - Duration: 282 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Cherry Blue by Oneohtrix Point Never - Duration: 259 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Bell Scanner by Oneohtrix Point Never - Duration: 85 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: D.I.S. by Oneohtrix Point Never - Duration: 212 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Tranquilizer by Oneohtrix Point Never - Duration: 166 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Storm Show by Oneohtrix Point Never - Duration: 273 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Petro by Oneohtrix Point Never - Duration: 172 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Rodl Glide by Oneohtrix Point Never - Duration: 365 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Waterfalls by Oneohtrix Point Never - Duration: 341 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Florida by Panchiko - Duration: 251 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Ginkgo by Panchiko - Duration: 157 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:57 Scanned: Shandy in the Graveyard by Panchiko - Duration: 177 seconds (Primary: 1, Featured: 1)
+readFLACTags2026/01/30 15:58:57 Scanned: Honeycomb by Panchiko - Duration: 194 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Shelled and Cooked by Panchiko - Duration: 133 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Lifestyle Trainers by Panchiko - Duration: 187 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Chapel of Salt by Panchiko - Duration: 188 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Vinegar by Panchiko - Duration: 135 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Mac’s Omelette by Panchiko - Duration: 238 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Subtitles by Panchiko - Duration: 167 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Formula by Panchiko - Duration: 163 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Rise and Fall by Panchiko - Duration: 199 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Innocent by Panchiko - Duration: 164 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Intro by Rafael Toral - Duration: 90 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Changes by Rafael Toral - Duration: 498 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Descending by Rafael Toral - Duration: 167 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: First Short Space by Rafael Toral - Duration: 122 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Take the Train by Rafael Toral - Duration: 263 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: First Long Space by Rafael Toral - Duration: 393 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Fifths Twice by Rafael Toral - Duration: 323 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Second Long Space by Rafael Toral - Duration: 319 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Your Goodbye by Rafael Toral - Duration: 210 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Second Short Space by Rafael Toral - Duration: 150 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Ascending by Rafael Toral - Duration: 55 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 15:58:58 Scanned: Changes Reprise by Rafael Toral - Duration: 254 seconds (Primary: 1, Featured: 0)
+[GIN] 2026/01/30 - 15:59:12 | 200 |    7.413976ms |             ::1 | GET      "/api/songs"
+[GIN] 2026/01/30 - 15:59:12 | 200 |     651.201µs |             ::1 | GET      "/api/albums"
+[GIN] 2026/01/30 - 15:59:44 | 200 |    1.264121ms |             ::1 | GET      "/api/albums/detail/1"
+[GIN] 2026/01/30 - 15:59:54 | 200 |    1.112131ms |             ::1 | GET      "/api/albums/detail/1"
+[GIN] 2026/01/30 - 15:59:54 | 200 |    7.306465ms |             ::1 | GET      "/api/songs"
+[GIN] 2026/01/30 - 16:19:55 | 200 |    7.389206ms |             ::1 | GET      "/api/songs"
+readFLACTags[GIN] 2026/01/30 - 16:19:55 | 200 |      521.34µs |             ::1 | GET      "/api/album-artwork/1"
+readFLACTags[GIN] 2026/01/30 - 16:19:55 | 200 |      490.53µs |             ::1 | GET      "/api/album-artwork/7"
+readFLACTags[GIN] 2026/01/30 - 16:19:55 | 200 |      592.82µs |             ::1 | GET      "/api/album-artwork/9"
+[GIN] 2026/01/30 - 16:20:02 | 200 |    8.174246ms |             ::1 | GET      "/api/songs"
+readFLACTags[GIN] 2026/01/30 - 16:20:02 | 200 |      417.94µs |             ::1 | GET      "/api/album-artwork/1"
+readFLACTags[GIN] 2026/01/30 - 16:20:02 | 200 |      410.68µs |             ::1 | GET      "/api/album-artwork/7"
+readFLACTags[GIN] 2026/01/30 - 16:20:02 | 200 |     683.971µs |             ::1 | GET      "/api/album-artwork/9"
+[GIN] 2026/01/30 - 16:20:16 | 200 |   12.135729ms |             ::1 | GET      "/api/songs"
+readFLACTags[GIN] 2026/01/30 - 16:20:16 | 200 |      435.86µs |             ::1 | GET      "/api/album-artwork/1"
+readFLACTags[GIN] 2026/01/30 - 16:20:16 | 200 |      340.85µs |             ::1 | GET      "/api/album-artwork/7"
+readFLACTags[GIN] 2026/01/30 - 16:20:16 | 200 |      447.51µs |             ::1 | GET      "/api/album-artwork/9"
+[GIN] 2026/01/30 - 16:20:45 | 200 |       542.5µs |             ::1 | GET      "/api/artists/Armand Hammer"
+[GIN] 2026/01/30 - 16:20:45 | 200 |     223.111µs |             ::1 | GET      "/api/artists/Armand Hammer/featured-songs"
+readFLACTags[GIN] 2026/01/30 - 16:20:45 | 200 |       524.4µs |             ::1 | GET      "/api/album-artwork/1"
+[GIN] 2026/01/30 - 16:20:46 | 200 |    1.803181ms |             ::1 | GET      "/api/albums/detail/1"
+[GIN] 2026/01/30 - 16:22:55 | 200 |    6.565324ms |             ::1 | GET      "/api/songs"
+[GIN] 2026/01/30 - 16:23:03 | 200 |       48.15µs |             ::1 | POST     "/api/scan"
+readFLACTags2026/01/30 16:23:03 Scanned: Laraaji by Armand Hammer & The Alchemist - Duration: 143 seconds (Primary: 2, Featured: 0)
+2026/01/30 16:23:03 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:03 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:03 Scanned: Peshawar by Armand Hammer & The Alchemist - Duration: 132 seconds (Primary: 2, Featured: 0)
+2026/01/30 16:23:03 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:03 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Calypso Gene by Armand Hammer & The Alchemist - Duration: 177 seconds (Primary: 2, Featured: 2)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Glue Traps by Armand Hammer & The Alchemist - Duration: 215 seconds (Primary: 2, Featured: 1)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Scandinavia by Armand Hammer & The Alchemist - Duration: 195 seconds (Primary: 2, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Nil by Mouth by Armand Hammer & The Alchemist - Duration: 188 seconds (Primary: 2, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Dogeared by Armand Hammer & The Alchemist - Duration: 172 seconds (Primary: 2, Featured: 1)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Crisis Phone by Armand Hammer & The Alchemist - Duration: 242 seconds (Primary: 2, Featured: 1)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Moonbow by Armand Hammer & The Alchemist - Duration: 149 seconds (Primary: 2, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: No Grabba by Armand Hammer & The Alchemist - Duration: 255 seconds (Primary: 2, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: u know my body by Armand Hammer & The Alchemist - Duration: 120 seconds (Primary: 2, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Longjohns by Armand Hammer & The Alchemist - Duration: 162 seconds (Primary: 2, Featured: 2)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: California Games by Armand Hammer & The Alchemist - Duration: 193 seconds (Primary: 2, Featured: 1)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Super Nintendo by Armand Hammer & The Alchemist - Duration: 161 seconds (Primary: 2, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: A Tone in The Dark by BODY MEAT - Duration: 169 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: The Mad Hatter by BODY MEAT - Duration: 227 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: High Beams by BODY MEAT - Duration: 249 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Electrische by BODY MEAT - Duration: 211 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Focus by BODY MEAT - Duration: 235 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Right Here by BODY MEAT - Duration: 279 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Crystalize by BODY MEAT - Duration: 377 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: North Side by BODY MEAT - Duration: 212 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Starchris by BODY MEAT - Duration: 244 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Im In Pieces by BODY MEAT - Duration: 214 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Demons by BODY MEAT - Duration: 252 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Ōbu No Seirei (Spirit of an Orb) by BODY MEAT - Duration: 480 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Paradise by BODY MEAT - Duration: 239 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:04 Scanned: Twigs by BODY MEAT - Duration: 161 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:04 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: This is Something by BODY MEAT - Duration: 207 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: 4700 by BODY MEAT - Duration: 160 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: My Brother Orchestral by BODY MEAT - Duration: 211 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: ULTIMA by BODY MEAT - Duration: 159 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: Stand By by BODY MEAT - Duration: 247 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: Ghost (feat. Laraaji) by BODY MEAT - Duration: 305 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: Incomprehensible by Big Thief - Duration: 233 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: Words by Big Thief - Duration: 227 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: Los Angeles by Big Thief - Duration: 237 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: All Night All Day by Big Thief - Duration: 288 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: Double Infinity by Big Thief - Duration: 252 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: No Fear by Big Thief - Duration: 418 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: Grandmother by Big Thief - Duration: 360 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: Happy with You by Big Thief - Duration: 266 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: How Could I Have Known by Big Thief - Duration: 288 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: Bones by Crumb - Duration: 193 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: Vinta by Crumb - Duration: 299 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: So Tired by Crumb - Duration: 218 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: Plants by Crumb - Duration: 191 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: Recently Played by Crumb - Duration: 120 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: Thirty-Nine by Crumb - Duration: 279 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: Locket by Crumb - Duration: 318 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:05 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:05 Scanned: Shattered Dreams by Earl Sweatshirt - Duration: 141 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 16:23:05 Scanned: Red Water by Earl Sweatshirt - Duration: 104 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 16:23:05 Scanned: Cold Summers by Earl Sweatshirt - Duration: 66 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 16:23:05 Scanned: Nowhere2go by Earl Sweatshirt - Duration: 113 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 16:23:06 Scanned: December 24 by Earl Sweatshirt - Duration: 106 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 16:23:06 Scanned: Ontheway! by Earl Sweatshirt - Duration: 101 seconds (Primary: 1, Featured: 1)
+readFLACTags2026/01/30 16:23:06 Scanned: The Mint by Earl Sweatshirt - Duration: 165 seconds (Primary: 1, Featured: 1)
+readFLACTags2026/01/30 16:23:06 Scanned: The Bends by Earl Sweatshirt - Duration: 94 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 16:23:06 Scanned: Loosie by Earl Sweatshirt - Duration: 59 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 16:23:06 Scanned: Azucar by Earl Sweatshirt - Duration: 85 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 16:23:06 Scanned: Eclipse by Earl Sweatshirt - Duration: 93 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 16:23:06 Scanned: Veins by Earl Sweatshirt - Duration: 119 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 16:23:06 Scanned: Playing Possum by Earl Sweatshirt - Duration: 94 seconds (Primary: 1, Featured: 2)
+readFLACTags2026/01/30 16:23:06 Scanned: Peanut by Earl Sweatshirt - Duration: 73 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 16:23:06 Scanned: Riot! by Earl Sweatshirt - Duration: 66 seconds (Primary: 1, Featured: 0)
+readFLACTags2026/01/30 16:23:06 Scanned: Room Temperature by Faye Webster - Duration: 244 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:06 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:06 Scanned: Right Side of My Neck by Faye Webster - Duration: 153 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:06 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:06 Scanned: Hurts Me Too by Faye Webster - Duration: 201 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:06 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:06 Scanned: Pigeon by Faye Webster - Duration: 158 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:06 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:06 Scanned: Jonny by Faye Webster - Duration: 226 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:06 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:06 Scanned: Kingston by Faye Webster - Duration: 202 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:06 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:06 Scanned: Come to Atlanta by Faye Webster - Duration: 152 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:06 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:06 Scanned: What Used to Be Mine by Faye Webster - Duration: 188 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:06 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:06 Scanned: Flowers (feat. Father) by Faye Webster - Duration: 261 seconds (Primary: 1, Featured: 1)
+2026/01/30 16:23:06 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:06 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:06 Scanned: Jonny (Reprise) by Faye Webster - Duration: 120 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:06 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:06 Scanned: Better Distractions by Faye Webster - Duration: 250 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:06 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:06 Scanned: Sometimes by Faye Webster - Duration: 273 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:06 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: I Know I'm Funny haha by Faye Webster - Duration: 163 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: In a Good Way by Faye Webster - Duration: 224 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: Kind Of by Faye Webster - Duration: 325 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: Cheers by Faye Webster - Duration: 195 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: Both All the Time by Faye Webster - Duration: 192 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: A Stranger  by Faye Webster - Duration: 179 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: A Dream with a Baseball Player  by Faye Webster - Duration: 221 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: Overslept (feat. mei ehara)  by Faye Webster - Duration: 209 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: Half of Me  by Faye Webster - Duration: 213 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: Thinking About You by Faye Webster - Duration: 396 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: But Not Kiss by Faye Webster - Duration: 222 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: Wanna Quit All the Time by Faye Webster - Duration: 275 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: Lego Ring by Faye Webster - Duration: 163 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: Feeling Good Today by Faye Webster - Duration: 86 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: Lifetime by Faye Webster - Duration: 306 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: He Loves Me Yeah! by Faye Webster - Duration: 170 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: Ebay Purchase History by Faye Webster - Duration: 224 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: Underdressed at the Symphony by Faye Webster - Duration: 213 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: Tttttime by Faye Webster - Duration: 150 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: COLORATURA by Ichiko Aoba - Duration: 247 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: 24° 3' 27.0" N, 123° 47' 7.5" E by Ichiko Aoba - Duration: 67 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: mazamun by Ichiko Aoba - Duration: 207 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: tower by Ichiko Aoba - Duration: 243 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: aurora by Ichiko Aoba - Duration: 123 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: FLAG by Ichiko Aoba - Duration: 276 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:07 Scanned: Cochlea by Ichiko Aoba - Duration: 54 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:07 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Luciférine by Ichiko Aoba - Duration: 301 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: pirsomnia by Ichiko Aoba - Duration: 219 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: SONAR by Ichiko Aoba - Duration: 197 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Wakusei no Namida by Ichiko Aoba - Duration: 205 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: For Residue by Oneohtrix Point Never - Duration: 131 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Bumpy by Oneohtrix Point Never - Duration: 245 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Lifeworld by Oneohtrix Point Never - Duration: 227 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Measuring Ruins by Oneohtrix Point Never - Duration: 184 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Modern Lust by Oneohtrix Point Never - Duration: 303 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Fear of Symmetry by Oneohtrix Point Never - Duration: 261 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Vestigel by Oneohtrix Point Never - Duration: 282 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Cherry Blue by Oneohtrix Point Never - Duration: 259 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Bell Scanner by Oneohtrix Point Never - Duration: 85 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: D.I.S. by Oneohtrix Point Never - Duration: 212 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Tranquilizer by Oneohtrix Point Never - Duration: 166 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Storm Show by Oneohtrix Point Never - Duration: 273 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Petro by Oneohtrix Point Never - Duration: 172 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Rodl Glide by Oneohtrix Point Never - Duration: 365 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Waterfalls by Oneohtrix Point Never - Duration: 341 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Florida by Panchiko - Duration: 251 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Ginkgo by Panchiko - Duration: 157 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Shandy in the Graveyard by Panchiko - Duration: 177 seconds (Primary: 1, Featured: 1)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Honeycomb by Panchiko - Duration: 194 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Shelled and Cooked by Panchiko - Duration: 133 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Lifestyle Trainers by Panchiko - Duration: 187 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:08 Scanned: Chapel of Salt by Panchiko - Duration: 188 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:08 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: Vinegar by Panchiko - Duration: 135 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: Mac’s Omelette by Panchiko - Duration: 238 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: Subtitles by Panchiko - Duration: 167 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: Formula by Panchiko - Duration: 163 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: Rise and Fall by Panchiko - Duration: 199 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: Innocent by Panchiko - Duration: 164 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: Intro by Rafael Toral - Duration: 90 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: Changes by Rafael Toral - Duration: 498 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: Descending by Rafael Toral - Duration: 167 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: First Short Space by Rafael Toral - Duration: 122 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: Take the Train by Rafael Toral - Duration: 263 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: First Long Space by Rafael Toral - Duration: 393 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: Fifths Twice by Rafael Toral - Duration: 323 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: Second Long Space by Rafael Toral - Duration: 319 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: Your Goodbye by Rafael Toral - Duration: 210 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: Second Short Space by Rafael Toral - Duration: 150 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: Ascending by Rafael Toral - Duration: 55 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+readFLACTags2026/01/30 16:23:09 Scanned: Changes Reprise by Rafael Toral - Duration: 254 seconds (Primary: 1, Featured: 0)
+2026/01/30 16:23:09 Error inserting song_artist: FOREIGN KEY constraint failed
+[GIN] 2026/01/30 - 16:23:25 | 200 |     657.221µs |             ::1 | GET      "/api/albums"
+[GIN] 2026/01/30 - 16:23:25 | 200 |     648.591µs |             ::1 | GET      "/api/albums"

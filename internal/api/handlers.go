@@ -26,6 +26,7 @@ func RegisterRoutes(r *gin.Engine) {
 
 		// Album endpoints
 		api.GET("/albums", getAlbums)
+		api.GET("/albums/detail/:id", getAlbumByID)
 		api.GET("/albums/:artist/:album", getAlbum)
 		api.GET("/albums/search", searchAlbums)
 
@@ -33,6 +34,8 @@ func RegisterRoutes(r *gin.Engine) {
 		api.GET("/artists", getArtists)
 		api.GET("/artists/:name", getArtist)
 		api.GET("/artists/:name/featured-songs", getArtistFeaturedSongs)
+		api.GET("/artists/:name/as-producer", getArtistAsProducer)
+		api.GET("/artists/:name/as-engineer", getArtistAsEngineer)
 		api.GET("/artists/search", searchArtists)
 
 		// Artwork endpoints
@@ -331,6 +334,27 @@ func getAlbum(c *gin.Context) {
 	c.JSON(http.StatusOK, album)
 }
 
+func getAlbumByID(c *gin.Context) {
+	idStr := c.Param("id")
+	id, err := strconv.Atoi(idStr)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid album ID"})
+		return
+	}
+
+	album, err := models.GetAlbumByID(id)
+	if err != nil {
+		if err.Error() == "album not found" {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Album not found"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, album)
+}
+
 func searchAlbums(c *gin.Context) {
 	query := c.Query("q")
 	if query == "" {
@@ -413,4 +437,28 @@ func getArtistFeaturedSongs(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, songs)
+}
+
+func getArtistAsProducer(c *gin.Context) {
+	name := c.Param("name")
+
+	albums, err := models.GetAlbumsWhereArtistIsProducer(name)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, albums)
+}
+
+func getArtistAsEngineer(c *gin.Context) {
+	name := c.Param("name")
+
+	albums, err := models.GetAlbumsWhereArtistIsEngineer(name)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, albums)
 }
