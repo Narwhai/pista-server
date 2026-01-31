@@ -442,23 +442,23 @@ func getArtistFeaturedSongs(c *gin.Context) {
 func getArtistAsProducer(c *gin.Context) {
 	name := c.Param("name")
 
-	albums, err := models.GetAlbumsWhereArtistIsProducer(name)
+	songs, err := models.GetSongsWhereArtistIsProducer(name)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusOK, albums)
+	c.JSON(http.StatusOK, songs)
 }
 
 func getArtistAsEngineer(c *gin.Context) {
 	name := c.Param("name")
 
-	albums, err := models.GetAlbumsWhereArtistIsEngineer(name)
+	songs, err := models.GetSongsWhereArtistIsEngineer(name)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	c.JSON(http.StatusOK, albums)
+	c.JSON(http.StatusOK, songs)
 }

@@ -34,13 +34,16 @@ type ArtistSummary struct {
 
 // ArtistWithAlbums represents an artist with their albums
 type ArtistWithAlbums struct {
-	ID         int            `json:"id"`
-	Name       string         `json:"name"`
-	SortName   string         `json:"sort_name,omitempty"`
-	AlbumCount int            `json:"album_count"`
-	SongCount  int            `json:"song_count"`
-	Duration   int            `json:"duration"`
-	Albums     []AlbumSummary `json:"albums"`
+	ID                int            `json:"id"`
+	Name              string         `json:"name"`
+	SortName          string         `json:"sort_name,omitempty"`
+	AlbumCount        int            `json:"album_count"`
+	PrimarySongCount  int            `json:"primary_song_count"`
+	FeaturedSongCount int            `json:"featured_song_count,omitempty"`
+	ProducerSongCount int            `json:"producer_song_count,omitempty"`
+	EngineerSongCount int            `json:"engineer_song_count,omitempty"`
+	Duration          int            `json:"duration"`
+	Albums            []AlbumSummary `json:"albums"`
 }
 
 // GetOrCreateArtist finds an existing artist or creates a new one
@@ -88,10 +91,12 @@ func GetAllArtists() ([]ArtistSummary, error) {
 			a.name,
 			a.sort_name,
 			COUNT(DISTINCT aa.album_id) as album_count,
-			COUNT(DISTINCT sa.song_id) as song_count
+			COUNT(DISTINCT COALESCE(sa.song_id, sp.song_id, se.song_id)) as song_count
 		FROM artists a
 		LEFT JOIN album_artists aa ON a.id = aa.artist_id
-		LEFT JOIN song_artists sa ON a.id = sa.artist_id AND sa.is_primary = 1
+		LEFT JOIN song_artists sa ON a.id = sa.artist_id
+		LEFT JOIN song_producers sp ON a.id = sp.artist_id
+		LEFT JOIN song_engineers se ON a.id = se.artist_id
 		GROUP BY a.id, a.name, a.sort_name
 		ORDER BY a.sort_name
 	`
@@ -140,11 +145,18 @@ func GetArtistByID(artistID int) (*ArtistWithAlbums, error) {
 			a.name,
 			a.sort_name,
 			COUNT(DISTINCT aa.album_id) as album_count,
-			COUNT(DISTINCT sa.song_id) as song_count,
+			(SELECT COUNT(DISTINCT song_id) FROM song_artists 
+			 WHERE artist_id = a.id AND is_primary = 1) as primary_song_count,
+			(SELECT COUNT(DISTINCT song_id) FROM song_artists 
+			 WHERE artist_id = a.id AND is_primary = 0) as featured_song_count,
+			(SELECT COUNT(DISTINCT song_id) FROM song_producers 
+			 WHERE artist_id = a.id) as producer_song_count,
+			(SELECT COUNT(DISTINCT song_id) FROM song_engineers 
+			 WHERE artist_id = a.id) as engineer_song_count,
 			COALESCE(SUM(DISTINCT s.duration), 0) as total_duration
 		FROM artists a
 		LEFT JOIN album_artists aa ON a.id = aa.artist_id
-		LEFT JOIN song_artists sa ON a.id = sa.artist_id AND sa.is_primary = 1
+		LEFT JOIN song_artists sa ON a.id = sa.artist_id
 		LEFT JOIN songs s ON sa.song_id = s.id
 		WHERE a.id = ?
 		GROUP BY a.id, a.name, a.sort_name
@@ -158,7 +170,10 @@ func GetArtistByID(artistID int) (*ArtistWithAlbums, error) {
 		&artist.Name,
 		&sortName,
 		&artist.AlbumCount,
-		&artist.SongCount,
+		&artist.PrimarySongCount,
+		&artist.FeaturedSongCount,
+		&artist.ProducerSongCount,
+		&artist.EngineerSongCount,
 		&artist.Duration,
 	)
 	if err != nil {
@@ -191,11 +206,18 @@ func GetArtistByName(artistName string) (*ArtistWithAlbums, error) {
 			a.name,
 			a.sort_name,
 			COUNT(DISTINCT aa.album_id) as album_count,
-			COUNT(DISTINCT sa.song_id) as song_count,
+			(SELECT COUNT(DISTINCT song_id) FROM song_artists 
+			 WHERE artist_id = a.id AND is_primary = 1) as primary_song_count,
+			(SELECT COUNT(DISTINCT song_id) FROM song_artists 
+			 WHERE artist_id = a.id AND is_primary = 0) as featured_song_count,
+			(SELECT COUNT(DISTINCT song_id) FROM song_producers 
+			 WHERE artist_id = a.id) as producer_song_count,
+			(SELECT COUNT(DISTINCT song_id) FROM song_engineers 
+			 WHERE artist_id = a.id) as engineer_song_count,
 			COALESCE(SUM(DISTINCT s.duration), 0) as total_duration
 		FROM artists a
 		LEFT JOIN album_artists aa ON a.id = aa.artist_id
-		LEFT JOIN song_artists sa ON a.id = sa.artist_id AND sa.is_primary = 1
+		LEFT JOIN song_artists sa ON a.id = sa.artist_id
 		LEFT JOIN songs s ON sa.song_id = s.id
 		WHERE a.name = ?
 		GROUP BY a.id, a.name, a.sort_name
@@ -209,7 +231,10 @@ func GetArtistByName(artistName string) (*ArtistWithAlbums, error) {
 		&artist.Name,
 		&sortName,
 		&artist.AlbumCount,
-		&artist.SongCount,
+		&artist.PrimarySongCount,
+		&artist.FeaturedSongCount,
+		&artist.ProducerSongCount,
+		&artist.EngineerSongCount,
 		&artist.Duration,
 	)
 	if err != nil {
@@ -242,10 +267,12 @@ func SearchArtists(searchQuery string) ([]ArtistSummary, error) {
 			a.name,
 			a.sort_name,
 			COUNT(DISTINCT aa.album_id) as album_count,
-			COUNT(DISTINCT sa.song_id) as song_count
+			COUNT(DISTINCT COALESCE(sa.song_id, sp.song_id, se.song_id)) as song_count
 		FROM artists a
 		LEFT JOIN album_artists aa ON a.id = aa.artist_id
-		LEFT JOIN song_artists sa ON a.id = sa.artist_id AND sa.is_primary = 1
+		LEFT JOIN song_artists sa ON a.id = sa.artist_id
+		LEFT JOIN song_producers sp ON a.id = sp.artist_id
+		LEFT JOIN song_engineers se ON a.id = se.artist_id
 		WHERE a.name LIKE ?
 		GROUP BY a.id, a.name, a.sort_name
 		ORDER BY a.sort_name
@@ -296,11 +323,13 @@ func GetArtistsByGenre(genre string) ([]ArtistSummary, error) {
 			a.name,
 			a.sort_name,
 			COUNT(DISTINCT aa.album_id) as album_count,
-			COUNT(DISTINCT sa.song_id) as song_count
+			COUNT(DISTINCT COALESCE(sa.song_id, sp.song_id, se.song_id)) as song_count
 		FROM artists a
 		INNER JOIN album_artists aa ON a.id = aa.artist_id
 		INNER JOIN albums al ON aa.album_id = al.id
-		LEFT JOIN song_artists sa ON a.id = sa.artist_id AND sa.is_primary = 1
+		LEFT JOIN song_artists sa ON a.id = sa.artist_id
+		LEFT JOIN song_producers sp ON a.id = sp.artist_id
+		LEFT JOIN song_engineers se ON a.id = se.artist_id
 		WHERE al.genre = ?
 		GROUP BY a.id, a.name, a.sort_name
 		ORDER BY a.sort_name
