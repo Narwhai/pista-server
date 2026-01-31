@@ -1,3 +1,5 @@
-
+.env
 /music/
 /data/
+server
+server.log

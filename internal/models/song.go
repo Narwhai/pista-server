@@ -97,6 +97,10 @@ func GetAllSongs() ([]Song, error) {
 		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
 		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
 
+		// Get producers and engineers
+		song.Producers, _ = GetProducersBySongID(song.ID)
+		song.Engineers, _ = GetEngineersBySongID(song.ID)
+
 		songs = append(songs, song)
 	}
 
@@ -187,6 +191,10 @@ func SearchSongs(searchQuery string) ([]Song, error) {
 		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
 		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
 
+		// Get producers and engineers
+		song.Producers, _ = GetProducersBySongID(song.ID)
+		song.Engineers, _ = GetEngineersBySongID(song.ID)
+
 		songs = append(songs, song)
 	}
 
@@ -246,6 +254,10 @@ func GetFeaturedSongsByArtistName(artistName string) ([]Song, error) {
 		// Get primary and featured artists
 		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
 		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
+
+		// Get producers and engineers
+		song.Producers, _ = GetProducersBySongID(song.ID)
+		song.Engineers, _ = GetEngineersBySongID(song.ID)
 
 		songs = append(songs, song)
 	}
@@ -307,6 +319,10 @@ func GetSongsWhereArtistIsProducer(artistName string) ([]Song, error) {
 		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
 		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
 
+		// Get producers and engineers
+		song.Producers, _ = GetProducersBySongID(song.ID)
+		song.Engineers, _ = GetEngineersBySongID(song.ID)
+
 		songs = append(songs, song)
 	}
 
@@ -366,6 +382,10 @@ func GetSongsWhereArtistIsEngineer(artistName string) ([]Song, error) {
 		// Get primary and featured artists
 		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
 		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
+
+		// Get producers and engineers
+		song.Producers, _ = GetProducersBySongID(song.ID)
+		song.Engineers, _ = GetEngineersBySongID(song.ID)
 
 		songs = append(songs, song)
 	}
