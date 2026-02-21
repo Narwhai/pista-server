@@ -1,6 +1,7 @@
 package scanner
 
 import (
+	"database/sql"
 	"fmt"
 	"log"
 	"os"
@@ -16,16 +17,86 @@ import (
 	"github.com/hajimehoshi/go-mp3"
 )
 
+// ScanMode determines how the scanner processes files
+type ScanMode string
+
+const (
+	ScanModeQuick  ScanMode = "quick"  // Only add new files, skip existing
+	ScanModeFull   ScanMode = "full"   // Re-process all files, update all metadata
+	ScanModeAlbum  ScanMode = "album"  // Rescan a single album
+)
+
+// ScanOptions configures the scan behavior
+type ScanOptions struct {
+	Path    string
+	Mode    ScanMode
+	AlbumID int // Only used for ScanModeAlbum
+}
+
+// ScanDirectory scans a directory for audio files with the specified mode
 func ScanDirectory(dir string) error {
-	return filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
+	return ScanWithOptions(ScanOptions{Path: dir, Mode: ScanModeFull})
+}
+
+// ScanWithOptions scans with full control over options
+func ScanWithOptions(opts ScanOptions) error {
+	if opts.Mode == "" {
+		opts.Mode = ScanModeFull
+	}
+
+	log.Printf("Starting %s scan of: %s", opts.Mode, opts.Path)
+
+	switch opts.Mode {
+	case ScanModeAlbum:
+		return scanAlbumByID(opts.AlbumID)
+	case ScanModeQuick:
+		return filepath.Walk(opts.Path, func(path string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			if !info.IsDir() && isAudioFile(path) {
+				processFile(path, false) // quick mode - skip existing
+			}
+			return nil
+		})
+	default: // ScanModeFull
+		return filepath.Walk(opts.Path, func(path string, info os.FileInfo, err error) error {
+			if err != nil {
+				return err
+			}
+			if !info.IsDir() && isAudioFile(path) {
+				processFile(path, true) // full mode - update existing
+			}
+			return nil
+		})
+	}
+}
+
+// scanAlbumByID rescans all songs in a specific album
+func scanAlbumByID(albumID int) error {
+	// Get all song paths for this album
+	rows, err := models.DB.Query("SELECT path FROM songs WHERE album_id = ?", albumID)
+	if err != nil {
+		return fmt.Errorf("failed to get album songs: %w", err)
+	}
+	defer rows.Close()
+
+	var paths []string
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			continue
 		}
-		if !info.IsDir() && isAudioFile(path) {
-			processFile(path)
-		}
-		return nil
-	})
+		paths = append(paths, path)
+	}
+
+	log.Printf("Rescanning album ID %d (%d songs)", albumID, len(paths))
+
+	for _, path := range paths {
+		processFile(path, true) // full update for album rescan
+	}
+
+	return nil
 }
 
 func isAudioFile(path string) bool {
@@ -33,7 +104,20 @@ func isAudioFile(path string) bool {
 	return ext == ".mp3" || ext == ".flac" || ext == ".ogg" || ext == ".m4a"
 }
 
-func processFile(path string) {
+// processFile processes a single audio file
+// updateExisting: if true, update existing entries; if false, skip existing
+func processFile(path string, updateExisting bool) {
+	// Check if song already exists
+	var existingSongID int
+	err := models.DB.QueryRow("SELECT id FROM songs WHERE path = ?", path).Scan(&existingSongID)
+	songExists := err == nil
+
+	// In quick mode, skip existing files
+	if songExists && !updateExisting {
+		log.Printf("Skipping existing file: %s", path)
+		return
+	}
+
 	f, err := os.Open(path)
 	if err != nil {
 		log.Printf("Error opening file %s: %v", path, err)
@@ -63,10 +147,6 @@ func processFile(path string) {
 		return
 	}
 
-	// Note: We intentionally do NOT use AlbumArtistSort from metadata
-	// because it often contains "LastName, FirstName" patterns we don't want.
-	// Instead, we always derive sort names using our own logic in DeriveArtistSortName.
-
 	albumName := m.Album()
 	if albumName == "" {
 		albumName = "Unknown Album"
@@ -75,7 +155,7 @@ func processFile(path string) {
 	genre := m.Genre()
 	year := m.Year()
 
-	// Extract new metadata fields
+	// Extract metadata fields
 	producerStr := m.Producer()
 	engineerStr := m.Engineer()
 	label := m.Label()
@@ -110,15 +190,14 @@ func processFile(path string) {
 		}
 	}
 
-	// Extract all artists from metadata (ARTISTS field contains ALL artists, not just featured)
+	// Extract all artists from metadata
 	var allArtistsString string
 	if raw := m.Raw(); raw != nil {
-		// Try both uppercase and lowercase variants of ARTISTS field
 		if val, ok := raw["ARTISTS"]; ok {
 			allArtistsString = fmt.Sprint(val)
-		} else if val, ok := raw["artists"]; ok { // lowercase variant
+		} else if val, ok := raw["artists"]; ok {
 			allArtistsString = fmt.Sprint(val)
-		} else if val, ok := raw["TPE1"]; ok { // ID3v2
+		} else if val, ok := raw["TPE1"]; ok {
 			allArtistsString = fmt.Sprint(val)
 		}
 	}
@@ -127,83 +206,67 @@ func processFile(path string) {
 	duration := getDuration(path)
 
 	// Parse album artist string into individual artists
-	// Pass empty sort name to always derive using our logic (no "LastName, FirstName" transformation)
 	albumArtistIDs, err := models.GetOrCreateArtistsFromStringWithSort(albumArtist, "")
 	if err != nil || len(albumArtistIDs) == 0 {
 		log.Printf("Error parsing album artists '%s': %v", albumArtist, err)
 		return
 	}
 
-	// Get or create album with multiple artists and new metadata fields
+	// Get or create album
 	albumID, err := models.GetOrCreateAlbum(albumName, albumArtistIDs, year, genre, label, releaseType, originalDate, totalDiscs)
 	if err != nil {
 		log.Printf("Error creating/getting album %s: %v", albumName, err)
 		return
 	}
 
-	// Create song record with new metadata fields
-	song := models.DbSong{
-		Path:         path,
-		Title:        title,
-		AlbumID:      albumID,
-		TrackNumber:  track,
-		Duration:     duration,
-		DiscNumber:   discNum,
-		TotalDiscs:   totalDiscs,
-		OriginalDate: originalDate,
-		RecordLabel:  label,
-		ReleaseType:  releaseType,
-		CreatedAt:    time.Now(),
+	// Parse and insert labels
+	labelIDs, err := models.GetOrCreateLabelsFromString(label)
+	if err != nil {
+		log.Printf("Error parsing labels '%s': %v", label, err)
+	}
+	if err := models.InsertAlbumLabels(albumID, labelIDs); err != nil {
+		log.Printf("Error inserting album labels for album %d: %v", albumID, err)
 	}
 
-	result, err := models.DB.Exec(`
-		INSERT INTO songs (path, title, album_id, track_number, duration, disc_number, total_discs, original_date, record_label, release_type, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(path) DO UPDATE SET
-			title=excluded.title,
-			album_id=excluded.album_id,
-			track_number=excluded.track_number,
-			duration=excluded.duration,
-			disc_number=excluded.disc_number,
-			total_discs=excluded.total_discs,
-			original_date=excluded.original_date,
-			record_label=excluded.record_label,
-			release_type=excluded.release_type
-	`, song.Path, song.Title, song.AlbumID, song.TrackNumber, song.Duration, song.DiscNumber, song.TotalDiscs, song.OriginalDate, song.RecordLabel, song.ReleaseType, song.CreatedAt)
-
+	// Start a transaction for song processing
+	tx, err := models.DB.Begin()
 	if err != nil {
-		log.Printf("Error inserting song: %v", err)
+		log.Printf("Error starting transaction: %v", err)
 		return
 	}
 
-	songID, _ := result.LastInsertId()
-
-	// If LastInsertId() returns 0, it means an UPDATE happened (not INSERT)
-	// In that case, we need to query for the existing song ID
-	if songID == 0 {
-		err := models.DB.QueryRow("SELECT id FROM songs WHERE path = ?", path).Scan(&songID)
-		if err != nil {
-			log.Printf("Error getting song ID for path %s: %v", path, err)
-			return
-		}
+	// Use helper function to handle transaction rollback/commit
+	songID, err := processSongInTransaction(tx, path, title, albumID, track, duration, discNum, totalDiscs, originalDate, label, releaseType, songExists)
+	if err != nil {
+		tx.Rollback()
+		log.Printf("Error processing song '%s': %v", title, err)
+		return
 	}
 
-	// Insert producers and engineers
-	if len(producerIDs) > 0 {
-		if err := models.InsertSongProducers(int(songID), producerIDs); err != nil {
-			log.Printf("Error inserting producers for song %s: %v", title, err)
-		}
-	} else {
-		// If no producers in metadata, clear existing producer relationships
-		_, _ = models.DB.Exec("DELETE FROM song_producers WHERE song_id = ?", songID)
+	// Commit song insert/update
+	if err := tx.Commit(); err != nil {
+		log.Printf("Error committing transaction: %v", err)
+		return
 	}
-	if len(engineerIDs) > 0 {
-		if err := models.InsertSongEngineers(int(songID), engineerIDs); err != nil {
-			log.Printf("Error inserting engineers for song %s: %v", title, err)
-		}
+
+	if songExists {
+		log.Printf("Updated existing song: %s (ID: %d)", title, songID)
 	} else {
-		// If no engineers in metadata, clear existing engineer relationships
-		_, _ = models.DB.Exec("DELETE FROM song_engineers WHERE song_id = ?", songID)
+		log.Printf("Added new song: %s (ID: %d)", title, songID)
+	}
+
+	// Insert producers
+	if err := models.InsertSongProducers(songID, producerIDs); err != nil {
+		log.Printf("Error updating producers for song '%s': %v", title, err)
+	} else if len(producerIDs) > 0 {
+		log.Printf("  -> Updated %d producer(s) for song: %s", len(producerIDs), title)
+	}
+
+	// Insert engineers
+	if err := models.InsertSongEngineers(songID, engineerIDs); err != nil {
+		log.Printf("Error updating engineers for song '%s': %v", title, err)
+	} else if len(engineerIDs) > 0 {
+		log.Printf("  -> Updated %d engineer(s) for song: %s", len(engineerIDs), title)
 	}
 
 	// Determine primary vs featured artists
@@ -211,17 +274,14 @@ func processFile(path string) {
 	var featuredArtistIDs []int
 
 	if allArtistsString != "" {
-		// Parse all artists from ARTISTS field (semicolon-separated)
 		allArtistNames := strings.Split(allArtistsString, ";")
 
-		// Create a map of album artist names for quick lookup (case-insensitive)
+		// Create a map of album artist names for quick lookup
 		albumArtistNameMap := make(map[string]bool)
 		for _, id := range albumArtistIDs {
-			// Get artist name by ID
 			var artistName string
 			err := models.DB.QueryRow("SELECT name FROM artists WHERE id = ?", id).Scan(&artistName)
 			if err == nil {
-				// Store in lowercase for case-insensitive comparison
 				albumArtistNameMap[strings.ToLower(strings.TrimSpace(artistName))] = true
 			}
 		}
@@ -233,15 +293,12 @@ func processFile(path string) {
 				continue
 			}
 
-			// Create/get artist
 			artistID, err := models.GetOrCreateArtist(artistName, models.DeriveArtistSortName(artistName))
 			if err != nil {
 				log.Printf("Error creating artist '%s': %v", artistName, err)
 				continue
 			}
 
-			// Check if this artist is in the album artists (primary) or not (featured)
-			// Use lowercase for case-insensitive comparison
 			if albumArtistNameMap[strings.ToLower(artistName)] {
 				primaryArtistIDs = append(primaryArtistIDs, artistID)
 			} else {
@@ -258,20 +315,79 @@ func processFile(path string) {
 	log.Printf("Scanned: %s by %s - Duration: %d seconds (Primary: %d, Featured: %d)",
 		title, albumArtist, duration, len(primaryArtistIDs), len(featuredArtistIDs))
 
-	// Insert primary artists into song_artists
-	if len(primaryArtistIDs) > 0 {
-		insertSongArtists(int(songID), primaryArtistIDs, true)
+	// Insert primary artists
+	if err := insertSongArtists(songID, primaryArtistIDs, true); err != nil {
+		log.Printf("Error updating primary artists for song '%s': %v", title, err)
 	}
 
-	// Insert featured artists if present
-	if len(featuredArtistIDs) > 0 {
-		insertSongArtists(int(songID), featuredArtistIDs, false)
+	// Insert featured artists
+	if err := insertSongArtists(songID, featuredArtistIDs, false); err != nil {
+		log.Printf("Error updating featured artists for song '%s': %v", title, err)
 	}
+}
+
+// processSongInTransaction handles song INSERT/UPDATE within a transaction
+// Returns the song ID (either existing or newly created)
+func processSongInTransaction(tx *sql.Tx, path, title string, albumID, track, duration, discNum, totalDiscs int, originalDate, label, releaseType string, songExists bool) (int, error) {
+	now := time.Now()
+	var err error
+
+	if songExists {
+		// Update existing song
+		_, err = tx.Exec(`
+			UPDATE songs SET
+				title = ?,
+				album_id = ?,
+				track_number = ?,
+				duration = ?,
+				disc_number = ?,
+				total_discs = ?,
+				original_date = ?,
+				record_label = ?,
+				release_type = ?
+			WHERE path = ?
+		`, title, albumID, track, duration, discNum, totalDiscs, originalDate, label, releaseType, path)
+		if err != nil {
+			return 0, fmt.Errorf("failed to update song: %w", err)
+		}
+
+		// Get the existing song ID
+		var songID int
+		err = tx.QueryRow("SELECT id FROM songs WHERE path = ?", path).Scan(&songID)
+		if err != nil {
+			return 0, fmt.Errorf("failed to get song ID after update: %w", err)
+		}
+		return songID, nil
+	}
+
+	// Insert new song
+	_, err = tx.Exec(`
+		INSERT INTO songs (path, title, album_id, track_number, duration, disc_number, total_discs, original_date, record_label, release_type, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, path, title, albumID, track, duration, discNum, totalDiscs, originalDate, label, releaseType, now)
+	if err != nil {
+		return 0, fmt.Errorf("failed to insert song: %w", err)
+	}
+
+	// Get the new song ID using last_insert_rowid() within the same transaction
+	var songID int
+	err = tx.QueryRow("SELECT last_insert_rowid()").Scan(&songID)
+	if err != nil {
+		return 0, fmt.Errorf("failed to get new song ID: %w", err)
+	}
+
+	// Verify the insert by querying the path (sanity check)
+	var verifyPath string
+	err = tx.QueryRow("SELECT path FROM songs WHERE id = ?", songID).Scan(&verifyPath)
+	if err != nil || verifyPath != path {
+		return 0, fmt.Errorf("song insert verification failed: expected path %s, got %s, err: %v", path, verifyPath, err)
+	}
+
+	return songID, nil
 }
 
 func insertSongArtists(songID int, artistIDs []int, isPrimary bool) error {
 	// Delete existing relationships for this song + isPrimary combo
-	// (to handle rescans where artists might change)
 	_, err := models.DB.Exec(`
 		DELETE FROM song_artists 
 		WHERE song_id = ? AND is_primary = ?
@@ -287,7 +403,7 @@ func insertSongArtists(songID int, artistIDs []int, isPrimary bool) error {
 			VALUES (?, ?, ?, ?)
 		`, songID, artistID, isPrimary, position)
 		if err != nil {
-			log.Printf("Error inserting song_artist: %v", err)
+			log.Printf("Error inserting song_artist (song=%d, artist=%d): %v", songID, artistID, err)
 		}
 	}
 	return nil
@@ -318,14 +434,12 @@ func getMP3Duration(path string) int {
 		return 0
 	}
 
-	// Calculate duration: total samples / sample rate
 	length := d.Length()
 	sampleRate := d.SampleRate()
 	if sampleRate == 0 {
 		return 0
 	}
 
-	// Length is in bytes, convert to samples (4 bytes per sample for stereo 16-bit)
 	samples := length / 4
 	duration := int(samples / int64(sampleRate))
 
@@ -337,7 +451,6 @@ func getFLACDuration(path string) int {
 }
 
 func getFFProbeDuration(path string) int {
-	// Use ffprobe to get duration - works for all formats
 	cmd := exec.Command("ffprobe", "-v", "error", "-show_entries",
 		"format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path)
 
@@ -346,7 +459,6 @@ func getFFProbeDuration(path string) int {
 		return 0
 	}
 
-	// Parse duration as float and convert to int
 	durationStr := strings.TrimSpace(string(output))
 	duration, err := strconv.ParseFloat(durationStr, 64)
 	if err != nil {

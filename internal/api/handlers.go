@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,6 +16,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"slices"
 )
+
+// ScanRequest represents the request body for the scan endpoint
+type ScanRequest struct {
+	Path    string `json:"path"`
+	Mode    string `json:"mode"`    // "quick", "full", or "album"
+	AlbumID int    `json:"album_id"` // Only used when mode is "album"
+}
 
 func RegisterRoutes(r *gin.Engine) {
 	api := r.Group("/api")
@@ -37,6 +45,9 @@ func RegisterRoutes(r *gin.Engine) {
 		api.GET("/artists/:name/as-producer", getArtistAsProducer)
 		api.GET("/artists/:name/as-engineer", getArtistAsEngineer)
 		api.GET("/artists/search", searchArtists)
+
+		// Label endpoints
+		api.GET("/labels/:name/albums", getAlbumsByLabel)
 
 		// Artwork endpoints
 		api.GET("/artwork/:id", getArtwork)
@@ -262,19 +273,64 @@ func serveAlbumArtworkFromPath(c *gin.Context, songPath string) {
 }
 
 func triggerScan(c *gin.Context) {
-	var req struct {
-		Path string `json:"path"`
-	}
+	var req ScanRequest
 	if err := c.BindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request"})
 		return
 	}
 
+	// Validate mode
+	mode := scanner.ScanModeFull // default to full
+	switch req.Mode {
+	case "quick":
+		mode = scanner.ScanModeQuick
+	case "full":
+		mode = scanner.ScanModeFull
+	case "album":
+		mode = scanner.ScanModeAlbum
+		if req.AlbumID == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "album_id is required for album mode"})
+			return
+		}
+	case "":
+		// default to full
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid mode. Use 'quick', 'full', or 'album'"})
+		return
+	}
+
+	// For album mode, we don't need a path
+	if mode == scanner.ScanModeAlbum {
+		go func() {
+			opts := scanner.ScanOptions{
+				Mode:    mode,
+				AlbumID: req.AlbumID,
+			}
+			if err := scanner.ScanWithOptions(opts); err != nil {
+				log.Printf("Scan error: %v", err)
+			}
+		}()
+		c.JSON(http.StatusOK, gin.H{"message": "Album rescan started", "album_id": req.AlbumID})
+		return
+	}
+
+	// For other modes, path is required
+	if req.Path == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "path is required"})
+		return
+	}
+
 	go func() {
-		scanner.ScanDirectory(req.Path)
+		opts := scanner.ScanOptions{
+			Path: req.Path,
+			Mode: mode,
+		}
+		if err := scanner.ScanWithOptions(opts); err != nil {
+			log.Printf("Scan error: %v", err)
+		}
 	}()
 
-	c.JSON(http.StatusOK, gin.H{"message": "Scan started"})
+	c.JSON(http.StatusOK, gin.H{"message": "Scan started", "mode": string(mode), "path": req.Path})
 }
 
 func searchSongs(c *gin.Context) {
@@ -461,4 +517,18 @@ func getArtistAsEngineer(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, songs)
+}
+
+// Label handlers
+
+func getAlbumsByLabel(c *gin.Context) {
+	name := c.Param("name")
+
+	albums, err := models.GetAlbumsByLabelName(name)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, albums)
 }
