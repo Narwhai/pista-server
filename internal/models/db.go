@@ -129,6 +129,27 @@ func createJunctionTableSchema() error {
 	);
 	CREATE INDEX IF NOT EXISTS idx_song_engineers_song_id ON song_engineers(song_id);
 	CREATE INDEX IF NOT EXISTS idx_song_engineers_artist_id ON song_engineers(artist_id);
+
+	-- Labels table
+	CREATE TABLE IF NOT EXISTS labels (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT UNIQUE NOT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_label_name ON labels(name);
+
+	-- Album-Label junction table
+	CREATE TABLE IF NOT EXISTS album_labels (
+		album_id INTEGER NOT NULL,
+		label_id INTEGER NOT NULL,
+		position INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (album_id, label_id),
+		FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE,
+		FOREIGN KEY (label_id) REFERENCES labels(id) ON DELETE CASCADE
+	);
+	CREATE INDEX IF NOT EXISTS idx_album_labels_album_id ON album_labels(album_id);
+	CREATE INDEX IF NOT EXISTS idx_album_labels_label_id ON album_labels(label_id);
 	`
 
 	_, err := DB.Exec(schema)

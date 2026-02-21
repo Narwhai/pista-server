@@ -20,12 +20,13 @@ type Album struct {
 	ID           int      `json:"id"`
 	Name         string   `json:"name"`
 	Artists      []Artist `json:"artists"`
+	Labels       []Label  `json:"labels,omitempty"`
 	Year         int      `json:"year"`
 	Genre        string   `json:"genre"`
 	TrackCount   int      `json:"track_count"`
 	Duration     int      `json:"duration"` // Total duration in seconds
 	Songs        []Song   `json:"songs,omitempty"`
-	RecordLabel  string   `json:"record_label,omitempty"`
+	RecordLabel  string   `json:"record_label,omitempty"` // Kept for backward compatibility
 	ReleaseType  string   `json:"release_type,omitempty"`
 	OriginalDate string   `json:"original_date,omitempty"`
 	TotalDiscs   int      `json:"total_discs,omitempty"`
@@ -36,11 +37,12 @@ type AlbumSummary struct {
 	ID           int      `json:"id"`
 	Name         string   `json:"name"`
 	Artists      []Artist `json:"artists"`
+	Labels       []Label  `json:"labels,omitempty"`
 	Year         int      `json:"year"`
 	Genre        string   `json:"genre"`
 	TrackCount   int      `json:"track_count"`
 	Duration     int      `json:"duration"`
-	RecordLabel  string   `json:"record_label,omitempty"`
+	RecordLabel  string   `json:"record_label,omitempty"` // Kept for backward compatibility
 	ReleaseType  string   `json:"release_type,omitempty"`
 	OriginalDate string   `json:"original_date,omitempty"`
 	TotalDiscs   int      `json:"total_discs,omitempty"`
@@ -215,6 +217,9 @@ func GetAllAlbums() ([]AlbumSummary, error) {
 		// Get artists for this album
 		album.Artists, _ = GetArtistsByAlbumID(album.ID)
 
+		// Get labels for this album
+		album.Labels, _ = GetLabelsByAlbumID(album.ID)
+
 		albums = append(albums, album)
 	}
 
@@ -287,6 +292,9 @@ func GetAlbumByID(albumID int) (*Album, error) {
 
 	// Get artists
 	album.Artists, _ = GetArtistsByAlbumID(albumID)
+
+	// Get labels
+	album.Labels, _ = GetLabelsByAlbumID(albumID)
 
 	// Get songs
 	songsQuery := `
@@ -416,6 +424,9 @@ func GetAlbumsByArtistID(artistID int) ([]AlbumSummary, error) {
 		// Get artists
 		album.Artists, _ = GetArtistsByAlbumID(album.ID)
 
+		// Get labels
+		album.Labels, _ = GetLabelsByAlbumID(album.ID)
+
 		albums = append(albums, album)
 	}
 
@@ -473,6 +484,9 @@ func GetAlbumsByArtist(artistName string) ([]AlbumSummary, error) {
 
 		// Get artists
 		album.Artists, _ = GetArtistsByAlbumID(album.ID)
+
+		// Get labels
+		album.Labels, _ = GetLabelsByAlbumID(album.ID)
 
 		albums = append(albums, album)
 	}
@@ -606,6 +620,9 @@ func SearchAlbums(searchQuery string) ([]AlbumSummary, error) {
 
 		// Get artists
 		album.Artists, _ = GetArtistsByAlbumID(album.ID)
+
+		// Get labels
+		album.Labels, _ = GetLabelsByAlbumID(album.ID)
 
 		albums = append(albums, album)
 	}
