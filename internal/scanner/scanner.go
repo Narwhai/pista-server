@@ -158,13 +158,14 @@ func processFile(path string, updateExisting bool) {
 	// Extract metadata fields
 	producerStr := m.Producer()
 	engineerStr := m.Engineer()
+	composerStr := m.Composer()
 	label := m.Label()
 	releaseType := m.ReleaseType()
 	originalDate := m.OriginalDate()
 	discNum, totalDiscs := m.Disc()
 
-	// Parse producers and engineers
-	var producerIDs, engineerIDs []int
+	// Parse producers, engineers, and composers
+	var producerIDs, engineerIDs, composerIDs []int
 
 	if producerStr != "" {
 		producerNames := models.SplitProducerEngineerString(producerStr)
@@ -187,6 +188,18 @@ func processFile(path string, updateExisting bool) {
 				continue
 			}
 			engineerIDs = append(engineerIDs, id)
+		}
+	}
+
+	if composerStr != "" {
+		composerNames := models.SplitProducerEngineerString(composerStr)
+		for _, name := range composerNames {
+			id, err := models.GetOrCreateArtist(name, models.DeriveArtistSortName(name))
+			if err != nil {
+				log.Printf("Error creating composer '%s': %v", name, err)
+				continue
+			}
+			composerIDs = append(composerIDs, id)
 		}
 	}
 
@@ -267,6 +280,13 @@ func processFile(path string, updateExisting bool) {
 		log.Printf("Error updating engineers for song '%s': %v", title, err)
 	} else if len(engineerIDs) > 0 {
 		log.Printf("  -> Updated %d engineer(s) for song: %s", len(engineerIDs), title)
+	}
+
+	// Insert composers
+	if err := models.InsertSongComposers(songID, composerIDs); err != nil {
+		log.Printf("Error updating composers for song '%s': %v", title, err)
+	} else if len(composerIDs) > 0 {
+		log.Printf("  -> Updated %d composer(s) for song: %s", len(composerIDs), title)
 	}
 
 	// Determine primary vs featured artists
