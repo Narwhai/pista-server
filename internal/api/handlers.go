@@ -45,6 +45,7 @@ func RegisterRoutes(r *gin.Engine) {
 		api.GET("/artists/:name/as-producer", getArtistAsProducer)
 		api.GET("/artists/:name/as-engineer", getArtistAsEngineer)
 		api.GET("/artists/:name/as-composer", getArtistAsComposer)
+		api.GET("/artists/:name/as-lyricist", getArtistAsLyricist)
 		api.GET("/artists/search", searchArtists)
 
 		// Label endpoints
@@ -524,6 +525,18 @@ func getArtistAsComposer(c *gin.Context) {
 	name := c.Param("name")
 
 	songs, err := models.GetSongsWhereArtistIsComposer(name)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, songs)
+}
+
+func getArtistAsLyricist(c *gin.Context) {
+	name := c.Param("name")
+
+	songs, err := models.GetSongsWhereArtistIsLyricist(name)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

@@ -143,6 +143,19 @@ func createJunctionTableSchema() error {
 	CREATE INDEX IF NOT EXISTS idx_song_composers_song_id ON song_composers(song_id);
 	CREATE INDEX IF NOT EXISTS idx_song_composers_artist_id ON song_composers(artist_id);
 
+	-- Song-Lyricists junction table
+	CREATE TABLE IF NOT EXISTS song_lyricists (
+		song_id INTEGER NOT NULL,
+		artist_id INTEGER NOT NULL,
+		position INTEGER NOT NULL DEFAULT 0,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (song_id, artist_id),
+		FOREIGN KEY (song_id) REFERENCES songs(id) ON DELETE CASCADE,
+		FOREIGN KEY (artist_id) REFERENCES artists(id) ON DELETE CASCADE
+	);
+	CREATE INDEX IF NOT EXISTS idx_song_lyricists_song_id ON song_lyricists(song_id);
+	CREATE INDEX IF NOT EXISTS idx_song_lyricists_artist_id ON song_lyricists(artist_id);
+
 	-- Labels table
 	CREATE TABLE IF NOT EXISTS labels (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,

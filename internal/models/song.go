@@ -44,6 +44,7 @@ type Song struct {
 	Producers       []Artist  `json:"producers,omitempty"`
 	Engineers       []Artist  `json:"engineers,omitempty"`
 	Composers       []Artist  `json:"composers,omitempty"`
+	Lyricists       []Artist  `json:"lyricists,omitempty"`
 	CreatedAt       time.Time `json:"created_at"`
 }
 
@@ -98,10 +99,11 @@ func GetAllSongs() ([]Song, error) {
 		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
 		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
 
-		// Get producers, engineers, and composers
+		// Get producers, engineers, composers, and lyricists
 		song.Producers, _ = GetProducersBySongID(song.ID)
 		song.Engineers, _ = GetEngineersBySongID(song.ID)
 		song.Composers, _ = GetComposersBySongID(song.ID)
+		song.Lyricists, _ = GetLyricistsBySongID(song.ID)
 
 		songs = append(songs, song)
 	}
@@ -193,10 +195,11 @@ func SearchSongs(searchQuery string) ([]Song, error) {
 		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
 		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
 
-		// Get producers, engineers, and composers
+		// Get producers, engineers, composers, and lyricists
 		song.Producers, _ = GetProducersBySongID(song.ID)
 		song.Engineers, _ = GetEngineersBySongID(song.ID)
 		song.Composers, _ = GetComposersBySongID(song.ID)
+		song.Lyricists, _ = GetLyricistsBySongID(song.ID)
 
 		songs = append(songs, song)
 	}
@@ -258,10 +261,11 @@ func GetFeaturedSongsByArtistName(artistName string) ([]Song, error) {
 		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
 		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
 
-		// Get producers, engineers, and composers
+		// Get producers, engineers, composers, and lyricists
 		song.Producers, _ = GetProducersBySongID(song.ID)
 		song.Engineers, _ = GetEngineersBySongID(song.ID)
 		song.Composers, _ = GetComposersBySongID(song.ID)
+		song.Lyricists, _ = GetLyricistsBySongID(song.ID)
 
 		songs = append(songs, song)
 	}
@@ -323,10 +327,11 @@ func GetSongsWhereArtistIsProducer(artistName string) ([]Song, error) {
 		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
 		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
 
-		// Get producers, engineers, and composers
+		// Get producers, engineers, composers, and lyricists
 		song.Producers, _ = GetProducersBySongID(song.ID)
 		song.Engineers, _ = GetEngineersBySongID(song.ID)
 		song.Composers, _ = GetComposersBySongID(song.ID)
+		song.Lyricists, _ = GetLyricistsBySongID(song.ID)
 
 		songs = append(songs, song)
 	}
@@ -388,10 +393,11 @@ func GetSongsWhereArtistIsEngineer(artistName string) ([]Song, error) {
 		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
 		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
 
-		// Get producers, engineers, and composers
+		// Get producers, engineers, composers, and lyricists
 		song.Producers, _ = GetProducersBySongID(song.ID)
 		song.Engineers, _ = GetEngineersBySongID(song.ID)
 		song.Composers, _ = GetComposersBySongID(song.ID)
+		song.Lyricists, _ = GetLyricistsBySongID(song.ID)
 
 		songs = append(songs, song)
 	}
@@ -606,10 +612,128 @@ func GetSongsWhereArtistIsComposer(artistName string) ([]Song, error) {
 		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
 		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
 
-		// Get producers and engineers for song
+		// Get producers, engineers, and composers for song
 		song.Producers, _ = GetProducersBySongID(song.ID)
 		song.Engineers, _ = GetEngineersBySongID(song.ID)
 		song.Composers, _ = GetComposersBySongID(song.ID)
+		song.Lyricists, _ = GetLyricistsBySongID(song.ID)
+
+		songs = append(songs, song)
+	}
+
+	return songs, nil
+}
+
+// GetLyricistsBySongID gets lyricists for a song from the song_lyricists junction table
+func GetLyricistsBySongID(songID int) ([]Artist, error) {
+	query := `
+		SELECT a.id, a.name, a.sort_name
+		FROM artists a
+		INNER JOIN song_lyricists sl ON a.id = sl.artist_id
+		WHERE sl.song_id = ?
+		ORDER BY sl.position
+	`
+
+	rows, err := DB.Query(query, songID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var artists []Artist
+	for rows.Next() {
+		var artist Artist
+		err := rows.Scan(&artist.ID, &artist.Name, &artist.SortName)
+		if err != nil {
+			continue
+		}
+		artists = append(artists, artist)
+	}
+
+	return artists, nil
+}
+
+// InsertSongLyricists inserts lyricist relationships into the song_lyricists junction table
+func InsertSongLyricists(songID int, lyricistIDs []int) error {
+	// First, delete existing relationships for this song
+	_, err := DB.Exec("DELETE FROM song_lyricists WHERE song_id = ?", songID)
+	if err != nil {
+		return fmt.Errorf("failed to delete existing lyricists: %w", err)
+	}
+
+	// Insert new relationships
+	for i, lyricistID := range lyricistIDs {
+		_, err := DB.Exec(
+			"INSERT INTO song_lyricists (song_id, artist_id, position) VALUES (?, ?, ?)",
+			songID, lyricistID, i,
+		)
+		if err != nil {
+			return fmt.Errorf("failed to insert lyricist %d: %w", lyricistID, err)
+		}
+	}
+
+	return nil
+}
+
+// GetSongsWhereArtistIsLyricist returns songs where the artist is a lyricist
+func GetSongsWhereArtistIsLyricist(artistName string) ([]Song, error) {
+	query := `
+		SELECT DISTINCT s.id, s.path, s.title, s.album_id, s.track_number,
+			   s.duration, s.disc_number, s.total_discs, s.original_date,
+			   s.record_label, s.release_type, s.created_at,
+			   al.name, al.year, al.genre
+		FROM songs s
+		INNER JOIN albums al ON s.album_id = al.id
+		INNER JOIN song_lyricists sl ON s.id = sl.song_id
+		INNER JOIN artists a ON sl.artist_id = a.id
+		WHERE a.name = ?
+		ORDER BY al.year, al.name, s.track_number
+	`
+
+	rows, err := DB.Query(query, artistName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query lyricist songs: %w", err)
+	}
+	defer rows.Close()
+
+	var songs []Song
+	for rows.Next() {
+		var song Song
+		var genre sql.NullString
+		var originalDate sql.NullString
+		var recordLabel sql.NullString
+		var releaseType sql.NullString
+
+		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
+			&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
+			&originalDate, &recordLabel, &releaseType, &song.CreatedAt,
+			&song.Album, &song.Year, &genre)
+		if err != nil {
+			continue
+		}
+
+		if genre.Valid {
+			song.Genre = genre.String
+		}
+		if originalDate.Valid {
+			song.OriginalDate = originalDate.String
+		}
+		if recordLabel.Valid {
+			song.RecordLabel = recordLabel.String
+		}
+		if releaseType.Valid {
+			song.ReleaseType = releaseType.String
+		}
+
+		// Get primary and featured artists
+		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
+		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
+
+		// Get producers, engineers, composers, and lyricists for song
+		song.Producers, _ = GetProducersBySongID(song.ID)
+		song.Engineers, _ = GetEngineersBySongID(song.ID)
+		song.Composers, _ = GetComposersBySongID(song.ID)
+		song.Lyricists, _ = GetLyricistsBySongID(song.ID)
 
 		songs = append(songs, song)
 	}
