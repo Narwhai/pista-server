@@ -653,26 +653,206 @@ func GetLyricistsBySongID(songID int) ([]Artist, error) {
 	return artists, nil
 }
 
-// InsertSongLyricists inserts lyricist relationships into the song_lyricists junction table
-func InsertSongLyricists(songID int, lyricistIDs []int) error {
-	// First, delete existing relationships for this song
-	_, err := DB.Exec("DELETE FROM song_lyricists WHERE song_id = ?", songID)
+// CreditEntry represents a song with the roles an artist has on it
+type CreditEntry struct {
+	Song  Song     `json:"song"`
+	Roles []string `json:"roles"`
+}
+
+// GetArtistCredits returns all songs where the artist has a non-primary role
+// (featured, producer, engineer, composer, lyricist), with the roles aggregated
+// Excludes songs where the artist is the primary artist
+func GetArtistCredits(artistName string) ([]CreditEntry, error) {
+	// First, get all song IDs where this artist is the primary artist
+	// These will be excluded from results
+	primarySongQuery := `
+		SELECT DISTINCT sa.song_id
+		FROM song_artists sa
+		INNER JOIN artists a ON sa.artist_id = a.id
+		WHERE a.name = ? AND sa.is_primary = 1
+	`
+	primaryRows, err := DB.Query(primarySongQuery, artistName)
 	if err != nil {
-		return fmt.Errorf("failed to delete existing lyricists: %w", err)
+		return nil, fmt.Errorf("failed to query primary songs: %w", err)
+	}
+	defer primaryRows.Close()
+
+	primarySongIDs := make(map[int]bool)
+	for primaryRows.Next() {
+		var songID int
+		if err := primaryRows.Scan(&songID); err != nil {
+			continue
+		}
+		primarySongIDs[songID] = true
 	}
 
-	// Insert new relationships
-	for i, lyricistID := range lyricistIDs {
-		_, err := DB.Exec(
-			"INSERT INTO song_lyricists (song_id, artist_id, position) VALUES (?, ?, ?)",
-			songID, lyricistID, i,
+	// Query to get all songs with their roles from all junction tables
+	query := `
+		SELECT DISTINCT
+			s.id, s.path, s.title, s.album_id, s.track_number,
+			s.duration, s.disc_number, s.total_discs, s.original_date,
+			s.record_label, s.release_type, s.created_at,
+			al.name, al.year, al.genre,
+			CASE WHEN EXISTS (
+				SELECT 1 FROM song_artists sa2 
+				INNER JOIN artists a2 ON sa2.artist_id = a2.id 
+				WHERE sa2.song_id = s.id AND a2.name = ? AND sa2.is_primary = 0
+			) THEN 'featured' END as role_featured,
+			CASE WHEN EXISTS (
+				SELECT 1 FROM song_producers sp2 
+				INNER JOIN artists a2 ON sp2.artist_id = a2.id 
+				WHERE sp2.song_id = s.id AND a2.name = ?
+			) THEN 'producer' END as role_producer,
+			CASE WHEN EXISTS (
+				SELECT 1 FROM song_engineers se2 
+				INNER JOIN artists a2 ON se2.artist_id = a2.id 
+				WHERE se2.song_id = s.id AND a2.name = ?
+			) THEN 'engineer' END as role_engineer,
+			CASE WHEN EXISTS (
+				SELECT 1 FROM song_composers sc2 
+				INNER JOIN artists a2 ON sc2.artist_id = a2.id 
+				WHERE sc2.song_id = s.id AND a2.name = ?
+			) THEN 'composer' END as role_composer,
+			CASE WHEN EXISTS (
+				SELECT 1 FROM song_lyricists sl2 
+				INNER JOIN artists a2 ON sl2.artist_id = a2.id 
+				WHERE sl2.song_id = s.id AND a2.name = ?
+			) THEN 'lyricist' END as role_lyricist
+		FROM songs s
+		INNER JOIN albums al ON s.album_id = al.id
+		WHERE (
+			EXISTS (
+				SELECT 1 FROM song_artists sa 
+				INNER JOIN artists a ON sa.artist_id = a.id 
+				WHERE sa.song_id = s.id AND a.name = ? AND sa.is_primary = 0
+			) OR EXISTS (
+				SELECT 1 FROM song_producers sp 
+				INNER JOIN artists a ON sp.artist_id = a.id 
+				WHERE sp.song_id = s.id AND a.name = ?
+			) OR EXISTS (
+				SELECT 1 FROM song_engineers se 
+				INNER JOIN artists a ON se.artist_id = a.id 
+				WHERE se.song_id = s.id AND a.name = ?
+			) OR EXISTS (
+				SELECT 1 FROM song_composers sc 
+				INNER JOIN artists a ON sc.artist_id = a.id 
+				WHERE sc.song_id = s.id AND a.name = ?
+			) OR EXISTS (
+				SELECT 1 FROM song_lyricists sl 
+				INNER JOIN artists a ON sl.artist_id = a.id 
+				WHERE sl.song_id = s.id AND a.name = ?
+			)
 		)
+		ORDER BY al.year DESC, al.name, s.track_number
+	`
+
+	rows, err := DB.Query(query, artistName, artistName, artistName, artistName, artistName, artistName, artistName, artistName, artistName, artistName)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query artist credits: %w", err)
+	}
+	defer rows.Close()
+
+	var entries []CreditEntry = make([]CreditEntry, 0)
+	songMap := make(map[int]*CreditEntry)
+
+	for rows.Next() {
+		var song Song
+		var genre sql.NullString
+		var originalDate sql.NullString
+		var recordLabel sql.NullString
+		var releaseType sql.NullString
+		var roleFeatured, roleProducer, roleEngineer, roleComposer, roleLyricist sql.NullString
+
+		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
+			&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
+			&originalDate, &recordLabel, &releaseType, &song.CreatedAt,
+			&song.Album, &song.Year, &genre,
+			&roleFeatured, &roleProducer, &roleEngineer, &roleComposer, &roleLyricist)
 		if err != nil {
-			return fmt.Errorf("failed to insert lyricist %d: %w", lyricistID, err)
+			continue
+		}
+
+		// Skip if this is a primary artist song
+		if primarySongIDs[song.ID] {
+			continue
+		}
+
+		if genre.Valid {
+			song.Genre = genre.String
+		}
+		if originalDate.Valid {
+			song.OriginalDate = originalDate.String
+		}
+		if recordLabel.Valid {
+			song.RecordLabel = recordLabel.String
+		}
+		if releaseType.Valid {
+			song.ReleaseType = releaseType.String
+		}
+
+		// Collect roles
+		var roles []string
+		if roleFeatured.Valid {
+			roles = append(roles, "featured")
+		}
+		if roleProducer.Valid {
+			roles = append(roles, "producer")
+		}
+		if roleEngineer.Valid {
+			roles = append(roles, "engineer")
+		}
+		if roleComposer.Valid {
+			roles = append(roles, "composer")
+		}
+		if roleLyricist.Valid {
+			roles = append(roles, "lyricist")
+		}
+
+		// Check if we already have this song
+		if existing, ok := songMap[song.ID]; ok {
+			// Merge roles (shouldn't happen with this query structure, but for safety)
+			existing.Roles = mergeRoles(existing.Roles, roles)
+		} else {
+			entry := &CreditEntry{
+				Song:  song,
+				Roles: roles,
+			}
+			songMap[song.ID] = entry
+			entries = append(entries, *entry)
 		}
 	}
 
-	return nil
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("error iterating credit rows: %w", err)
+	}
+
+	// Now fetch all related artists for each song
+	for i := range entries {
+		entries[i].Song.PrimaryArtists, _ = GetArtistsBySongID(entries[i].Song.ID, true)
+		entries[i].Song.FeaturedArtists, _ = GetArtistsBySongID(entries[i].Song.ID, false)
+		entries[i].Song.Producers, _ = GetProducersBySongID(entries[i].Song.ID)
+		entries[i].Song.Engineers, _ = GetEngineersBySongID(entries[i].Song.ID)
+		entries[i].Song.Composers, _ = GetComposersBySongID(entries[i].Song.ID)
+		entries[i].Song.Lyricists, _ = GetLyricistsBySongID(entries[i].Song.ID)
+	}
+
+	return entries, nil
+}
+
+// mergeRoles merges two role slices, removing duplicates
+func mergeRoles(existing, new []string) []string {
+	roleMap := make(map[string]bool)
+	for _, r := range existing {
+		roleMap[r] = true
+	}
+	for _, r := range new {
+		roleMap[r] = true
+	}
+	var merged []string
+	for r := range roleMap {
+		merged = append(merged, r)
+	}
+	return merged
 }
 
 // GetSongsWhereArtistIsLyricist returns songs where the artist is a lyricist
@@ -739,4 +919,26 @@ func GetSongsWhereArtistIsLyricist(artistName string) ([]Song, error) {
 	}
 
 	return songs, nil
+}
+
+// InsertSongLyricists inserts lyricist relationships into the song_lyricists junction table
+func InsertSongLyricists(songID int, lyricistIDs []int) error {
+	// First, delete existing relationships for this song
+	_, err := DB.Exec("DELETE FROM song_lyricists WHERE song_id = ?", songID)
+	if err != nil {
+		return fmt.Errorf("failed to delete existing lyricists: %w", err)
+	}
+
+	// Insert new relationships
+	for i, lyricistID := range lyricistIDs {
+		_, err := DB.Exec(
+			"INSERT INTO song_lyricists (song_id, artist_id, position) VALUES (?, ?, ?)",
+			songID, lyricistID, i,
+		)
+		if err != nil {
+			return fmt.Errorf("failed to insert lyricist %d: %w", lyricistID, err)
+		}
+	}
+
+	return nil
 }

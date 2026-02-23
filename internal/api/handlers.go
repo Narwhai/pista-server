@@ -46,6 +46,7 @@ func RegisterRoutes(r *gin.Engine) {
 		api.GET("/artists/:name/as-engineer", getArtistAsEngineer)
 		api.GET("/artists/:name/as-composer", getArtistAsComposer)
 		api.GET("/artists/:name/as-lyricist", getArtistAsLyricist)
+		api.GET("/artists/:name/credits", getArtistCredits)
 		api.GET("/artists/search", searchArtists)
 
 		// Label endpoints
@@ -543,6 +544,18 @@ func getArtistAsLyricist(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, songs)
+}
+
+func getArtistCredits(c *gin.Context) {
+	name := c.Param("name")
+
+	credits, err := models.GetArtistCredits(name)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, credits)
 }
 
 // Label handlers
