@@ -7,12 +7,13 @@ import (
 )
 
 type PlaylistSummary struct {
-	ID        int       `json:"id"`
-	Name      string    `json:"name"`
-	ItemCount int       `json:"item_count"`
-	Duration  int       `json:"duration"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID            int       `json:"id"`
+	Name          string    `json:"name"`
+	ItemCount     int       `json:"item_count"`
+	Duration      int       `json:"duration"`
+	CoverAlbumIDs []int     `json:"cover_album_ids"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 type PlaylistItem struct {
@@ -55,6 +56,7 @@ func GetPlaylists() ([]PlaylistSummary, error) {
 		if err != nil {
 			continue
 		}
+		playlist.CoverAlbumIDs, _ = getPlaylistCoverAlbumIDs(playlist.ID)
 		playlists = append(playlists, playlist)
 	}
 
@@ -331,6 +333,32 @@ func getPlaylistItems(playlistID int) ([]PlaylistItem, error) {
 	}
 
 	return items, nil
+}
+
+func getPlaylistCoverAlbumIDs(playlistID int) ([]int, error) {
+	rows, err := DB.Query(`
+		SELECT s.album_id
+		FROM playlist_items pi
+		INNER JOIN songs s ON pi.song_id = s.id
+		WHERE pi.playlist_id = ?
+		ORDER BY pi.position
+		LIMIT 4
+	`, playlistID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var albumIDs []int
+	for rows.Next() {
+		var albumID int
+		if err := rows.Scan(&albumID); err != nil {
+			continue
+		}
+		albumIDs = append(albumIDs, albumID)
+	}
+
+	return albumIDs, nil
 }
 
 func getPlaylistSongIDs(playlistID int) ([]int, error) {
