@@ -176,6 +176,30 @@ func createJunctionTableSchema() error {
 	);
 	CREATE INDEX IF NOT EXISTS idx_album_labels_album_id ON album_labels(album_id);
 	CREATE INDEX IF NOT EXISTS idx_album_labels_label_id ON album_labels(label_id);
+
+	-- Playlists table
+	CREATE TABLE IF NOT EXISTS playlists (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT NOT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+	CREATE INDEX IF NOT EXISTS idx_playlists_name ON playlists(name);
+
+	-- Playlist items junction table
+	CREATE TABLE IF NOT EXISTS playlist_items (
+		playlist_id INTEGER NOT NULL,
+		song_id INTEGER NOT NULL,
+		position INTEGER NOT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		PRIMARY KEY (playlist_id, song_id),
+		UNIQUE(playlist_id, position),
+		FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE,
+		FOREIGN KEY (song_id) REFERENCES songs(id) ON DELETE CASCADE
+	);
+	CREATE INDEX IF NOT EXISTS idx_playlist_items_playlist_id ON playlist_items(playlist_id);
+	CREATE INDEX IF NOT EXISTS idx_playlist_items_song_id ON playlist_items(song_id);
+	CREATE INDEX IF NOT EXISTS idx_playlist_items_position ON playlist_items(playlist_id, position);
 	`
 
 	_, err := DB.Exec(schema)

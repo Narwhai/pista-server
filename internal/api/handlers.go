@@ -57,6 +57,17 @@ func RegisterRoutes(r *gin.Engine) {
 		api.GET("/album-artwork", getAlbumArtwork)
 		api.GET("/album-artwork/:id", getAlbumArtworkByID)
 
+		// Playlist endpoints
+		api.GET("/playlists", getPlaylists)
+		api.GET("/playlists/:id", getPlaylistByID)
+		api.POST("/playlists", createPlaylist)
+		api.PATCH("/playlists/:id", renamePlaylist)
+		api.DELETE("/playlists/:id", deletePlaylist)
+		api.POST("/playlists/:id/items", addPlaylistItems)
+		api.DELETE("/playlists/:id/items/:song_id", removePlaylistItem)
+		api.PATCH("/playlists/:id/reorder", reorderPlaylist)
+		api.POST("/playlists/:id/undo", undoPlaylist)
+
 		// Library management
 		api.POST("/scan", triggerScan)
 	}
