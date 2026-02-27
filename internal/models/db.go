@@ -200,6 +200,15 @@ func createJunctionTableSchema() error {
 	CREATE INDEX IF NOT EXISTS idx_playlist_items_playlist_id ON playlist_items(playlist_id);
 	CREATE INDEX IF NOT EXISTS idx_playlist_items_song_id ON playlist_items(song_id);
 	CREATE INDEX IF NOT EXISTS idx_playlist_items_position ON playlist_items(playlist_id, position);
+
+	-- Playlist covers table
+	CREATE TABLE IF NOT EXISTS playlist_covers (
+		playlist_id INTEGER PRIMARY KEY,
+		path TEXT NOT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE
+	);
+	CREATE INDEX IF NOT EXISTS idx_playlist_covers_playlist_id ON playlist_covers(playlist_id);
 	`
 
 	_, err := DB.Exec(schema)

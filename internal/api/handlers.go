@@ -60,8 +60,10 @@ func RegisterRoutes(r *gin.Engine) {
 		// Playlist endpoints
 		api.GET("/playlists", getPlaylists)
 		api.GET("/playlists/:id", getPlaylistByID)
+		api.GET("/playlists/:id/cover", getPlaylistCover)
 		api.POST("/playlists", createPlaylist)
 		api.PATCH("/playlists/:id", renamePlaylist)
+		api.PUT("/playlists/:id/cover", uploadPlaylistCover)
 		api.DELETE("/playlists/:id", deletePlaylist)
 		api.POST("/playlists/:id/items", addPlaylistItems)
 		api.DELETE("/playlists/:id/items/:song_id", removePlaylistItem)

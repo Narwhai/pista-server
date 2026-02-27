@@ -7,13 +7,14 @@ import (
 )
 
 type PlaylistSummary struct {
-	ID            int       `json:"id"`
-	Name          string    `json:"name"`
-	ItemCount     int       `json:"item_count"`
-	Duration      int       `json:"duration"`
-	CoverAlbumIDs []int     `json:"cover_album_ids"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	ID             int       `json:"id"`
+	Name           string    `json:"name"`
+	ItemCount      int       `json:"item_count"`
+	Duration       int       `json:"duration"`
+	CoverAlbumIDs  []int     `json:"cover_album_ids"`
+	HasCustomCover bool      `json:"has_custom_cover"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 type PlaylistItem struct {
@@ -22,23 +23,26 @@ type PlaylistItem struct {
 }
 
 type Playlist struct {
-	ID        int            `json:"id"`
-	Name      string         `json:"name"`
-	Items     []PlaylistItem `json:"items"`
-	ItemCount int            `json:"item_count"`
-	Duration  int            `json:"duration"`
-	CreatedAt time.Time      `json:"created_at"`
-	UpdatedAt time.Time      `json:"updated_at"`
+	ID             int            `json:"id"`
+	Name           string         `json:"name"`
+	Items          []PlaylistItem `json:"items"`
+	ItemCount      int            `json:"item_count"`
+	Duration       int            `json:"duration"`
+	HasCustomCover bool           `json:"has_custom_cover"`
+	CreatedAt      time.Time      `json:"created_at"`
+	UpdatedAt      time.Time      `json:"updated_at"`
 }
 
 func GetPlaylists() ([]PlaylistSummary, error) {
 	query := `
         SELECT p.id, p.name, p.created_at, p.updated_at,
                COUNT(pi.song_id) as item_count,
-               COALESCE(SUM(s.duration), 0) as total_duration
+               COALESCE(SUM(s.duration), 0) as total_duration,
+               pc.path
         FROM playlists p
         LEFT JOIN playlist_items pi ON p.id = pi.playlist_id
         LEFT JOIN songs s ON pi.song_id = s.id
+        LEFT JOIN playlist_covers pc ON p.id = pc.playlist_id
         GROUP BY p.id
         ORDER BY p.updated_at DESC, p.name
     `
@@ -52,10 +56,12 @@ func GetPlaylists() ([]PlaylistSummary, error) {
 	var playlists []PlaylistSummary
 	for rows.Next() {
 		var playlist PlaylistSummary
-		err := rows.Scan(&playlist.ID, &playlist.Name, &playlist.CreatedAt, &playlist.UpdatedAt, &playlist.ItemCount, &playlist.Duration)
+		var coverPath sql.NullString
+		err := rows.Scan(&playlist.ID, &playlist.Name, &playlist.CreatedAt, &playlist.UpdatedAt, &playlist.ItemCount, &playlist.Duration, &coverPath)
 		if err != nil {
 			continue
 		}
+		playlist.HasCustomCover = coverPath.Valid && coverPath.String != ""
 		playlist.CoverAlbumIDs, _ = getPlaylistCoverAlbumIDs(playlist.ID)
 		playlists = append(playlists, playlist)
 	}
@@ -65,16 +71,19 @@ func GetPlaylists() ([]PlaylistSummary, error) {
 
 func GetPlaylistByID(id int) (*Playlist, error) {
 	var playlist Playlist
+	var coverPath sql.NullString
 	err := DB.QueryRow(`
         SELECT p.id, p.name, p.created_at, p.updated_at,
                COUNT(pi.song_id) as item_count,
-               COALESCE(SUM(s.duration), 0) as total_duration
+               COALESCE(SUM(s.duration), 0) as total_duration,
+               pc.path
         FROM playlists p
         LEFT JOIN playlist_items pi ON p.id = pi.playlist_id
         LEFT JOIN songs s ON pi.song_id = s.id
+        LEFT JOIN playlist_covers pc ON p.id = pc.playlist_id
         WHERE p.id = ?
         GROUP BY p.id
-    `, id).Scan(&playlist.ID, &playlist.Name, &playlist.CreatedAt, &playlist.UpdatedAt, &playlist.ItemCount, &playlist.Duration)
+    `, id).Scan(&playlist.ID, &playlist.Name, &playlist.CreatedAt, &playlist.UpdatedAt, &playlist.ItemCount, &playlist.Duration, &coverPath)
 	if err != nil {
 		return nil, err
 	}
@@ -83,8 +92,28 @@ func GetPlaylistByID(id int) (*Playlist, error) {
 	if err != nil {
 		return nil, err
 	}
+	playlist.HasCustomCover = coverPath.Valid && coverPath.String != ""
 	playlist.Items = items
 	return &playlist, nil
+}
+
+func SavePlaylistCover(playlistID int, path string) error {
+	_, err := DB.Exec(`
+		INSERT INTO playlist_covers (playlist_id, path)
+		VALUES (?, ?)
+		ON CONFLICT(playlist_id) DO UPDATE SET path = excluded.path
+	`, playlistID, path)
+	return err
+}
+
+func GetPlaylistCoverPath(playlistID int) (string, error) {
+	var path string
+	err := DB.QueryRow(`
+		SELECT path
+		FROM playlist_covers
+		WHERE playlist_id = ?
+	`, playlistID).Scan(&path)
+	return path, err
 }
 
 func CreatePlaylist(name string) (*Playlist, error) {
