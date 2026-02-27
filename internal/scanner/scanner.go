@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -162,7 +163,13 @@ func processFile(path string, updateExisting bool) {
 	lyricistStr := m.Lyricist()
 	label := m.Label()
 	releaseType := m.ReleaseType()
-	originalDate := m.OriginalDate()
+	originalDate := normalizeOriginalDate(m.OriginalDate())
+	if year <= 1 {
+		year = deriveYearFromOriginalDate(originalDate)
+	}
+	if originalDate == "" && year > 0 {
+		originalDate = strconv.Itoa(year)
+	}
 	discNum, totalDiscs := m.Disc()
 
 	// Parse producers, engineers, composers, and lyricists
@@ -460,6 +467,46 @@ func getDuration(path string) int {
 	default:
 		return 0
 	}
+}
+
+func normalizeOriginalDate(originalDate string) string {
+	originalDate = strings.TrimSpace(originalDate)
+	if originalDate == "" {
+		return ""
+	}
+
+	dateRegex := regexp.MustCompile(`\b(\d{4})-(\d{2})-(\d{2})\b`)
+	if match := dateRegex.FindStringSubmatch(originalDate); match != nil {
+		return match[0]
+	}
+
+	compactRegex := regexp.MustCompile(`\b(\d{4})(\d{2})(\d{2})\b`)
+	if match := compactRegex.FindStringSubmatch(originalDate); match != nil {
+		return fmt.Sprintf("%s-%s-%s", match[1], match[2], match[3])
+	}
+
+	yearRegex := regexp.MustCompile(`\b(\d{4})\b`)
+	if match := yearRegex.FindStringSubmatch(originalDate); match != nil {
+		return match[1]
+	}
+
+	return originalDate
+}
+
+func deriveYearFromOriginalDate(originalDate string) int {
+	if originalDate == "" {
+		return 0
+	}
+
+	yearRegex := regexp.MustCompile(`\b(\d{4})\b`)
+	if match := yearRegex.FindStringSubmatch(originalDate); match != nil {
+		year, err := strconv.Atoi(match[1])
+		if err == nil {
+			return year
+		}
+	}
+
+	return 0
 }
 
 func getMP3Duration(path string) int {

@@ -64,14 +64,14 @@ func GetOrCreateAlbum(name string, artistIDs []int, year int, genre, recordLabel
 		// Update year and genre if provided and current values are empty
 		_, _ = DB.Exec(`
 			UPDATE albums 
-			SET year = CASE WHEN (year IS NULL OR year = 0) AND ? > 0 THEN ? ELSE year END,
+			SET year = CASE WHEN (year IS NULL OR year <= 1) AND ? > 0 THEN ? ELSE year END,
 				genre = CASE WHEN (genre IS NULL OR genre = '') AND ? != '' THEN ? ELSE genre END,
 				record_label = CASE WHEN (record_label IS NULL OR record_label = '') AND ? != '' THEN ? ELSE record_label END,
 				release_type = CASE WHEN (release_type IS NULL OR release_type = '') AND ? != '' THEN ? ELSE release_type END,
-				original_date = CASE WHEN (original_date IS NULL OR original_date = '') AND ? != '' THEN ? ELSE original_date END,
+				original_date = CASE WHEN ? != '' AND (original_date IS NULL OR original_date = '' OR original_date != ?) THEN ? ELSE original_date END,
 				total_discs = CASE WHEN (total_discs IS NULL OR total_discs = 0) AND ? > 0 THEN ? ELSE total_discs END
 			WHERE id = ?
-		`, year, year, genre, genre, recordLabel, recordLabel, releaseType, releaseType, originalDate, originalDate, totalDiscs, totalDiscs, existingAlbumID)
+		`, year, year, genre, genre, recordLabel, recordLabel, releaseType, releaseType, originalDate, originalDate, originalDate, totalDiscs, totalDiscs, existingAlbumID)
 		return existingAlbumID, nil
 	}
 
