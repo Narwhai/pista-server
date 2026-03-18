@@ -9,18 +9,19 @@ import (
 
 // DbSong represents a song as stored in the database
 type DbSong struct {
-	ID           int    `json:"id"`
-	Path         string `json:"path"`
-	Title        string `json:"title"`
-	AlbumID      int    `json:"album_id"`
-	TrackNumber  int    `json:"track_number"`
-	Duration     int    `json:"duration"` // in seconds
-	DiscNumber   int
-	TotalDiscs   int
-	OriginalDate string
-	RecordLabel  string
-	ReleaseType  string
-	CreatedAt    time.Time `json:"created_at"`
+	ID             int    `json:"id"`
+	Path           string `json:"path"`
+	Title          string `json:"title"`
+	AlbumID        int    `json:"album_id"`
+	TrackNumber    int    `json:"track_number"`
+	Duration       int    `json:"duration"` // in seconds
+	DiscNumber     int
+	TotalDiscs     int
+	OriginalDate   string
+	RecordLabel    string
+	ReleaseType    string
+	ReleaseCountry string
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // Song represents a song for API responses with full details
@@ -41,6 +42,8 @@ type Song struct {
 	OriginalDate    string    `json:"original_date,omitempty"`
 	RecordLabel     string    `json:"record_label,omitempty"`
 	ReleaseType     string    `json:"release_type,omitempty"`
+	Languages       []string  `json:"languages"`
+	ReleaseCountry  string    `json:"release_country,omitempty"`
 	Producers       []Artist  `json:"producers,omitempty"`
 	Engineers       []Artist  `json:"engineers,omitempty"`
 	Composers       []Artist  `json:"composers,omitempty"`
@@ -53,7 +56,8 @@ func GetAllSongs() ([]Song, error) {
 	query := `
 		SELECT s.id, s.path, s.title, s.album_id, s.track_number, 
 			   s.duration, s.disc_number, s.total_discs, s.original_date,
-			   s.record_label, s.release_type, s.created_at,
+			   s.record_label, s.release_type, s.release_country,
+			   s.created_at,
 			   al.name, al.year, al.genre
 		FROM songs s
 		INNER JOIN albums al ON s.album_id = al.id
@@ -73,10 +77,12 @@ func GetAllSongs() ([]Song, error) {
 		var originalDate sql.NullString
 		var recordLabel sql.NullString
 		var releaseType sql.NullString
+		var releaseCountry sql.NullString
 
 		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
 			&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
-			&originalDate, &recordLabel, &releaseType, &song.CreatedAt,
+			&originalDate, &recordLabel, &releaseType, &releaseCountry,
+			&song.CreatedAt,
 			&song.Album, &song.Year, &genre)
 		if err != nil {
 			continue
@@ -94,6 +100,9 @@ func GetAllSongs() ([]Song, error) {
 		if releaseType.Valid {
 			song.ReleaseType = releaseType.String
 		}
+		if releaseCountry.Valid {
+			song.ReleaseCountry = releaseCountry.String
+		}
 
 		// Get primary and featured artists
 		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
@@ -104,6 +113,9 @@ func GetAllSongs() ([]Song, error) {
 		song.Engineers, _ = GetEngineersBySongID(song.ID)
 		song.Composers, _ = GetComposersBySongID(song.ID)
 		song.Lyricists, _ = GetLyricistsBySongID(song.ID)
+
+		// Get languages
+		song.Languages, _ = GetLanguagesBySongID(song.ID)
 
 		songs = append(songs, song)
 	}
@@ -140,13 +152,70 @@ func GetArtistsBySongID(songID int, isPrimary bool) ([]Artist, error) {
 	return artists, nil
 }
 
+// scanSongRow scans a standard song+album row into a Song struct.
+// Expected column order: s.id, s.path, s.title, s.album_id, s.track_number,
+//
+//	s.duration, s.disc_number, s.total_discs, s.original_date,
+//	s.record_label, s.release_type, s.release_country,
+//	s.created_at, al.name, al.year, al.genre
+func scanSongRow(scanner interface{ Scan(...any) error }) (Song, error) {
+	var song Song
+	var genre sql.NullString
+	var originalDate sql.NullString
+	var recordLabel sql.NullString
+	var releaseType sql.NullString
+	var releaseCountry sql.NullString
+
+	err := scanner.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
+		&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
+		&originalDate, &recordLabel, &releaseType, &releaseCountry,
+		&song.CreatedAt,
+		&song.Album, &song.Year, &genre)
+	if err != nil {
+		return song, err
+	}
+
+	if genre.Valid {
+		song.Genre = genre.String
+	}
+	if originalDate.Valid {
+		song.OriginalDate = originalDate.String
+	}
+	if recordLabel.Valid {
+		song.RecordLabel = recordLabel.String
+	}
+	if releaseType.Valid {
+		song.ReleaseType = releaseType.String
+	}
+	if releaseCountry.Valid {
+		song.ReleaseCountry = releaseCountry.String
+	}
+
+	return song, nil
+}
+
+// populateSongRelations loads all junction-table relations for a song.
+func populateSongRelations(song *Song) {
+	song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
+	song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
+	song.Producers, _ = GetProducersBySongID(song.ID)
+	song.Engineers, _ = GetEngineersBySongID(song.ID)
+	song.Composers, _ = GetComposersBySongID(song.ID)
+	song.Lyricists, _ = GetLyricistsBySongID(song.ID)
+	song.Languages, _ = GetLanguagesBySongID(song.ID)
+}
+
+// songSelectColumns is the standard set of columns selected for song queries.
+const songSelectColumns = `s.id, s.path, s.title, s.album_id, s.track_number,
+			   s.duration, s.disc_number, s.total_discs, s.original_date,
+			   s.record_label, s.release_type, s.release_country,
+			   s.created_at,
+			   al.name, al.year, al.genre`
+
 // SearchSongs searches for songs by title, artist, or album
 func SearchSongs(searchQuery string) ([]Song, error) {
 	query := `
-		SELECT DISTINCT s.id, s.path, s.title, s.album_id, s.track_number,
-			   s.duration, s.disc_number, s.total_discs, s.original_date,
-			   s.record_label, s.release_type, s.created_at,
-			   al.name, al.year, al.genre
+		SELECT DISTINCT ` + songSelectColumns + `
 		FROM songs s
 		INNER JOIN albums al ON s.album_id = al.id
 		LEFT JOIN song_artists sa ON s.id = sa.song_id
@@ -164,43 +233,11 @@ func SearchSongs(searchQuery string) ([]Song, error) {
 
 	var songs []Song
 	for rows.Next() {
-		var song Song
-		var genre sql.NullString
-		var originalDate sql.NullString
-		var recordLabel sql.NullString
-		var releaseType sql.NullString
-
-		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
-			&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
-			&originalDate, &recordLabel, &releaseType, &song.CreatedAt,
-			&song.Album, &song.Year, &genre)
+		song, err := scanSongRow(rows)
 		if err != nil {
 			continue
 		}
-
-		if genre.Valid {
-			song.Genre = genre.String
-		}
-		if originalDate.Valid {
-			song.OriginalDate = originalDate.String
-		}
-		if recordLabel.Valid {
-			song.RecordLabel = recordLabel.String
-		}
-		if releaseType.Valid {
-			song.ReleaseType = releaseType.String
-		}
-
-		// Get primary and featured artists
-		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
-		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
-
-		// Get producers, engineers, composers, and lyricists
-		song.Producers, _ = GetProducersBySongID(song.ID)
-		song.Engineers, _ = GetEngineersBySongID(song.ID)
-		song.Composers, _ = GetComposersBySongID(song.ID)
-		song.Lyricists, _ = GetLyricistsBySongID(song.ID)
-
+		populateSongRelations(&song)
 		songs = append(songs, song)
 	}
 
@@ -210,10 +247,7 @@ func SearchSongs(searchQuery string) ([]Song, error) {
 // GetFeaturedSongsByArtistName returns songs where the artist is featured (not primary)
 func GetFeaturedSongsByArtistName(artistName string) ([]Song, error) {
 	query := `
-		SELECT DISTINCT s.id, s.path, s.title, s.album_id, s.track_number,
-			   s.duration, s.disc_number, s.total_discs, s.original_date,
-			   s.record_label, s.release_type, s.created_at,
-			   al.name, al.year, al.genre
+		SELECT DISTINCT ` + songSelectColumns + `
 		FROM songs s
 		INNER JOIN albums al ON s.album_id = al.id
 		INNER JOIN song_artists sa ON s.id = sa.song_id
@@ -230,43 +264,11 @@ func GetFeaturedSongsByArtistName(artistName string) ([]Song, error) {
 
 	var songs []Song
 	for rows.Next() {
-		var song Song
-		var genre sql.NullString
-		var originalDate sql.NullString
-		var recordLabel sql.NullString
-		var releaseType sql.NullString
-
-		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
-			&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
-			&originalDate, &recordLabel, &releaseType, &song.CreatedAt,
-			&song.Album, &song.Year, &genre)
+		song, err := scanSongRow(rows)
 		if err != nil {
 			continue
 		}
-
-		if genre.Valid {
-			song.Genre = genre.String
-		}
-		if originalDate.Valid {
-			song.OriginalDate = originalDate.String
-		}
-		if recordLabel.Valid {
-			song.RecordLabel = recordLabel.String
-		}
-		if releaseType.Valid {
-			song.ReleaseType = releaseType.String
-		}
-
-		// Get primary and featured artists
-		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
-		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
-
-		// Get producers, engineers, composers, and lyricists
-		song.Producers, _ = GetProducersBySongID(song.ID)
-		song.Engineers, _ = GetEngineersBySongID(song.ID)
-		song.Composers, _ = GetComposersBySongID(song.ID)
-		song.Lyricists, _ = GetLyricistsBySongID(song.ID)
-
+		populateSongRelations(&song)
 		songs = append(songs, song)
 	}
 
@@ -276,10 +278,7 @@ func GetFeaturedSongsByArtistName(artistName string) ([]Song, error) {
 // GetSongsWhereArtistIsProducer returns songs where the artist is a producer
 func GetSongsWhereArtistIsProducer(artistName string) ([]Song, error) {
 	query := `
-		SELECT DISTINCT s.id, s.path, s.title, s.album_id, s.track_number,
-			   s.duration, s.disc_number, s.total_discs, s.original_date,
-			   s.record_label, s.release_type, s.created_at,
-			   al.name, al.year, al.genre
+		SELECT DISTINCT ` + songSelectColumns + `
 		FROM songs s
 		INNER JOIN albums al ON s.album_id = al.id
 		INNER JOIN song_producers sp ON s.id = sp.song_id
@@ -296,43 +295,11 @@ func GetSongsWhereArtistIsProducer(artistName string) ([]Song, error) {
 
 	var songs []Song
 	for rows.Next() {
-		var song Song
-		var genre sql.NullString
-		var originalDate sql.NullString
-		var recordLabel sql.NullString
-		var releaseType sql.NullString
-
-		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
-			&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
-			&originalDate, &recordLabel, &releaseType, &song.CreatedAt,
-			&song.Album, &song.Year, &genre)
+		song, err := scanSongRow(rows)
 		if err != nil {
 			continue
 		}
-
-		if genre.Valid {
-			song.Genre = genre.String
-		}
-		if originalDate.Valid {
-			song.OriginalDate = originalDate.String
-		}
-		if recordLabel.Valid {
-			song.RecordLabel = recordLabel.String
-		}
-		if releaseType.Valid {
-			song.ReleaseType = releaseType.String
-		}
-
-		// Get primary and featured artists
-		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
-		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
-
-		// Get producers, engineers, composers, and lyricists
-		song.Producers, _ = GetProducersBySongID(song.ID)
-		song.Engineers, _ = GetEngineersBySongID(song.ID)
-		song.Composers, _ = GetComposersBySongID(song.ID)
-		song.Lyricists, _ = GetLyricistsBySongID(song.ID)
-
+		populateSongRelations(&song)
 		songs = append(songs, song)
 	}
 
@@ -342,10 +309,7 @@ func GetSongsWhereArtistIsProducer(artistName string) ([]Song, error) {
 // GetSongsWhereArtistIsEngineer returns songs where the artist is an engineer
 func GetSongsWhereArtistIsEngineer(artistName string) ([]Song, error) {
 	query := `
-		SELECT DISTINCT s.id, s.path, s.title, s.album_id, s.track_number,
-			   s.duration, s.disc_number, s.total_discs, s.original_date,
-			   s.record_label, s.release_type, s.created_at,
-			   al.name, al.year, al.genre
+		SELECT DISTINCT ` + songSelectColumns + `
 		FROM songs s
 		INNER JOIN albums al ON s.album_id = al.id
 		INNER JOIN song_engineers se ON s.id = se.song_id
@@ -362,43 +326,11 @@ func GetSongsWhereArtistIsEngineer(artistName string) ([]Song, error) {
 
 	var songs []Song
 	for rows.Next() {
-		var song Song
-		var genre sql.NullString
-		var originalDate sql.NullString
-		var recordLabel sql.NullString
-		var releaseType sql.NullString
-
-		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
-			&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
-			&originalDate, &recordLabel, &releaseType, &song.CreatedAt,
-			&song.Album, &song.Year, &genre)
+		song, err := scanSongRow(rows)
 		if err != nil {
 			continue
 		}
-
-		if genre.Valid {
-			song.Genre = genre.String
-		}
-		if originalDate.Valid {
-			song.OriginalDate = originalDate.String
-		}
-		if recordLabel.Valid {
-			song.RecordLabel = recordLabel.String
-		}
-		if releaseType.Valid {
-			song.ReleaseType = releaseType.String
-		}
-
-		// Get primary and featured artists
-		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
-		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
-
-		// Get producers, engineers, composers, and lyricists
-		song.Producers, _ = GetProducersBySongID(song.ID)
-		song.Engineers, _ = GetEngineersBySongID(song.ID)
-		song.Composers, _ = GetComposersBySongID(song.ID)
-		song.Lyricists, _ = GetLyricistsBySongID(song.ID)
-
+		populateSongRelations(&song)
 		songs = append(songs, song)
 	}
 
@@ -561,10 +493,7 @@ func InsertSongComposers(songID int, composerIDs []int) error {
 // GetSongsWhereArtistIsComposer returns songs where the artist is a composer
 func GetSongsWhereArtistIsComposer(artistName string) ([]Song, error) {
 	query := `
-		SELECT DISTINCT s.id, s.path, s.title, s.album_id, s.track_number,
-			   s.duration, s.disc_number, s.total_discs, s.original_date,
-			   s.record_label, s.release_type, s.created_at,
-			   al.name, al.year, al.genre
+		SELECT DISTINCT ` + songSelectColumns + `
 		FROM songs s
 		INNER JOIN albums al ON s.album_id = al.id
 		INNER JOIN song_composers sc ON s.id = sc.song_id
@@ -581,43 +510,11 @@ func GetSongsWhereArtistIsComposer(artistName string) ([]Song, error) {
 
 	var songs []Song
 	for rows.Next() {
-		var song Song
-		var genre sql.NullString
-		var originalDate sql.NullString
-		var recordLabel sql.NullString
-		var releaseType sql.NullString
-
-		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
-			&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
-			&originalDate, &recordLabel, &releaseType, &song.CreatedAt,
-			&song.Album, &song.Year, &genre)
+		song, err := scanSongRow(rows)
 		if err != nil {
 			continue
 		}
-
-		if genre.Valid {
-			song.Genre = genre.String
-		}
-		if originalDate.Valid {
-			song.OriginalDate = originalDate.String
-		}
-		if recordLabel.Valid {
-			song.RecordLabel = recordLabel.String
-		}
-		if releaseType.Valid {
-			song.ReleaseType = releaseType.String
-		}
-
-		// Get primary and featured artists
-		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
-		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
-
-		// Get producers, engineers, and composers for song
-		song.Producers, _ = GetProducersBySongID(song.ID)
-		song.Engineers, _ = GetEngineersBySongID(song.ID)
-		song.Composers, _ = GetComposersBySongID(song.ID)
-		song.Lyricists, _ = GetLyricistsBySongID(song.ID)
-
+		populateSongRelations(&song)
 		songs = append(songs, song)
 	}
 
@@ -689,10 +586,7 @@ func GetArtistCredits(artistName string) ([]CreditEntry, error) {
 	// Query to get all songs with their roles from all junction tables
 	query := `
 		SELECT DISTINCT
-			s.id, s.path, s.title, s.album_id, s.track_number,
-			s.duration, s.disc_number, s.total_discs, s.original_date,
-			s.record_label, s.release_type, s.created_at,
-			al.name, al.year, al.genre,
+			` + songSelectColumns + `,
 			CASE WHEN EXISTS (
 				SELECT 1 FROM song_artists sa2 
 				INNER JOIN artists a2 ON sa2.artist_id = a2.id 
@@ -761,11 +655,13 @@ func GetArtistCredits(artistName string) ([]CreditEntry, error) {
 		var originalDate sql.NullString
 		var recordLabel sql.NullString
 		var releaseType sql.NullString
+		var releaseCountry sql.NullString
 		var roleFeatured, roleProducer, roleEngineer, roleComposer, roleLyricist sql.NullString
 
 		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
 			&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
-			&originalDate, &recordLabel, &releaseType, &song.CreatedAt,
+			&originalDate, &recordLabel, &releaseType, &releaseCountry,
+			&song.CreatedAt,
 			&song.Album, &song.Year, &genre,
 			&roleFeatured, &roleProducer, &roleEngineer, &roleComposer, &roleLyricist)
 		if err != nil {
@@ -788,6 +684,9 @@ func GetArtistCredits(artistName string) ([]CreditEntry, error) {
 		}
 		if releaseType.Valid {
 			song.ReleaseType = releaseType.String
+		}
+		if releaseCountry.Valid {
+			song.ReleaseCountry = releaseCountry.String
 		}
 
 		// Collect roles
@@ -834,6 +733,7 @@ func GetArtistCredits(artistName string) ([]CreditEntry, error) {
 		entries[i].Song.Engineers, _ = GetEngineersBySongID(entries[i].Song.ID)
 		entries[i].Song.Composers, _ = GetComposersBySongID(entries[i].Song.ID)
 		entries[i].Song.Lyricists, _ = GetLyricistsBySongID(entries[i].Song.ID)
+		entries[i].Song.Languages, _ = GetLanguagesBySongID(entries[i].Song.ID)
 	}
 
 	return entries, nil
@@ -858,10 +758,7 @@ func mergeRoles(existing, new []string) []string {
 // GetSongsWhereArtistIsLyricist returns songs where the artist is a lyricist
 func GetSongsWhereArtistIsLyricist(artistName string) ([]Song, error) {
 	query := `
-		SELECT DISTINCT s.id, s.path, s.title, s.album_id, s.track_number,
-			   s.duration, s.disc_number, s.total_discs, s.original_date,
-			   s.record_label, s.release_type, s.created_at,
-			   al.name, al.year, al.genre
+		SELECT DISTINCT ` + songSelectColumns + `
 		FROM songs s
 		INNER JOIN albums al ON s.album_id = al.id
 		INNER JOIN song_lyricists sl ON s.id = sl.song_id
@@ -878,43 +775,11 @@ func GetSongsWhereArtistIsLyricist(artistName string) ([]Song, error) {
 
 	var songs []Song
 	for rows.Next() {
-		var song Song
-		var genre sql.NullString
-		var originalDate sql.NullString
-		var recordLabel sql.NullString
-		var releaseType sql.NullString
-
-		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
-			&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
-			&originalDate, &recordLabel, &releaseType, &song.CreatedAt,
-			&song.Album, &song.Year, &genre)
+		song, err := scanSongRow(rows)
 		if err != nil {
 			continue
 		}
-
-		if genre.Valid {
-			song.Genre = genre.String
-		}
-		if originalDate.Valid {
-			song.OriginalDate = originalDate.String
-		}
-		if recordLabel.Valid {
-			song.RecordLabel = recordLabel.String
-		}
-		if releaseType.Valid {
-			song.ReleaseType = releaseType.String
-		}
-
-		// Get primary and featured artists
-		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
-		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
-
-		// Get producers, engineers, composers, and lyricists for song
-		song.Producers, _ = GetProducersBySongID(song.ID)
-		song.Engineers, _ = GetEngineersBySongID(song.ID)
-		song.Composers, _ = GetComposersBySongID(song.ID)
-		song.Lyricists, _ = GetLyricistsBySongID(song.ID)
-
+		populateSongRelations(&song)
 		songs = append(songs, song)
 	}
 
@@ -941,4 +806,131 @@ func InsertSongLyricists(songID int, lyricistIDs []int) error {
 	}
 
 	return nil
+}
+
+// GetLanguagesBySongID gets languages for a song from the song_languages junction table
+func GetLanguagesBySongID(songID int) ([]string, error) {
+	query := `
+		SELECT language
+		FROM song_languages
+		WHERE song_id = ?
+		ORDER BY position
+	`
+
+	rows, err := DB.Query(query, songID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var languages []string
+	for rows.Next() {
+		var lang string
+		if err := rows.Scan(&lang); err != nil {
+			continue
+		}
+		languages = append(languages, lang)
+	}
+
+	if languages == nil {
+		languages = []string{}
+	}
+
+	return languages, nil
+}
+
+// InsertSongLanguages inserts language entries into the song_languages junction table
+func InsertSongLanguages(songID int, languages []string) error {
+	_, err := DB.Exec("DELETE FROM song_languages WHERE song_id = ?", songID)
+	if err != nil {
+		return fmt.Errorf("failed to delete existing languages: %w", err)
+	}
+
+	for i, lang := range languages {
+		_, err := DB.Exec(
+			"INSERT INTO song_languages (song_id, language, position) VALUES (?, ?, ?)",
+			songID, lang, i,
+		)
+		if err != nil {
+			return fmt.Errorf("failed to insert language %q: %w", lang, err)
+		}
+	}
+
+	return nil
+}
+
+// InsertSongLanguagesTx inserts language entries within an existing transaction
+func InsertSongLanguagesTx(tx *sql.Tx, songID int, languages []string) error {
+	_, err := tx.Exec("DELETE FROM song_languages WHERE song_id = ?", songID)
+	if err != nil {
+		return fmt.Errorf("failed to delete existing languages: %w", err)
+	}
+
+	for i, lang := range languages {
+		_, err := tx.Exec(
+			"INSERT INTO song_languages (song_id, language, position) VALUES (?, ?, ?)",
+			songID, lang, i,
+		)
+		if err != nil {
+			return fmt.Errorf("failed to insert language %q: %w", lang, err)
+		}
+	}
+
+	return nil
+}
+
+// GetAllLanguages returns all distinct languages in the library
+func GetAllLanguages() ([]string, error) {
+	query := `
+		SELECT DISTINCT language
+		FROM song_languages
+		ORDER BY language
+	`
+
+	rows, err := DB.Query(query)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query languages: %w", err)
+	}
+	defer rows.Close()
+
+	var languages []string
+	for rows.Next() {
+		var lang string
+		if err := rows.Scan(&lang); err != nil {
+			continue
+		}
+		languages = append(languages, lang)
+	}
+
+	return languages, nil
+}
+
+// GetSongsByLanguage returns all songs that have the given language
+func GetSongsByLanguage(language string) ([]Song, error) {
+	query := `
+		SELECT DISTINCT ` + songSelectColumns + `
+		FROM songs s
+		INNER JOIN albums al ON s.album_id = al.id
+		INNER JOIN song_languages sl ON s.id = sl.song_id
+		WHERE sl.language = ?
+		ORDER BY al.year, al.name, s.track_number
+	`
+
+	rows, err := DB.Query(query, language)
+	if err != nil {
+		return nil, fmt.Errorf("failed to query songs by language: %w", err)
+	}
+	defer rows.Close()
+
+	var songs []Song
+	for rows.Next() {
+		song, err := scanSongRow(rows)
+		if err != nil {
+			continue
+		}
+		populateSongRelations(&song)
+		songs = append(songs, song)
+	}
+
+	return songs, nil
 }

@@ -164,6 +164,8 @@ func processFile(path string, updateExisting bool) {
 	label := m.Label()
 	releaseType := m.ReleaseType()
 	originalDate := normalizeOriginalDate(m.OriginalDate())
+	languageRaw := strings.TrimSpace(m.Language())
+	releaseCountryRaw := strings.TrimSpace(m.ReleaseCountry())
 	if year <= 1 {
 		year = deriveYearFromOriginalDate(originalDate)
 	}
@@ -238,6 +240,11 @@ func processFile(path string, updateExisting bool) {
 	track, _ := m.Track()
 	duration := getDuration(path)
 
+	// Normalize language: split on ";", trim whitespace, ignore empty, deduplicate
+	languages := parseLanguages(languageRaw)
+	// Normalize release country: single raw string, empty if whitespace-only
+	releaseCountry := releaseCountryRaw
+
 	// Parse album artist string into individual artists
 	albumArtistIDs, err := models.GetOrCreateArtistsFromStringWithSort(albumArtist, "")
 	if err != nil || len(albumArtistIDs) == 0 {
@@ -269,7 +276,7 @@ func processFile(path string, updateExisting bool) {
 	}
 
 	// Use helper function to handle transaction rollback/commit
-	songID, err := processSongInTransaction(tx, path, title, albumID, track, duration, discNum, totalDiscs, originalDate, label, releaseType, songExists)
+	songID, err := processSongInTransaction(tx, path, title, albumID, track, duration, discNum, totalDiscs, originalDate, label, releaseType, releaseCountry, songExists)
 	if err != nil {
 		tx.Rollback()
 		log.Printf("Error processing song '%s': %v", title, err)
@@ -314,6 +321,15 @@ func processFile(path string, updateExisting bool) {
 		log.Printf("Error updating lyricists for song '%s': %v", title, err)
 	} else if len(lyricistIDs) > 0 {
 		log.Printf("  -> Updated %d lyricist(s) for song: %s", len(lyricistIDs), title)
+	}
+
+	// Insert languages (parsed from the tag's language field)
+	if len(languages) > 0 {
+		if err := models.InsertSongLanguages(songID, languages); err != nil {
+			log.Printf("Error updating languages for song '%s': %v", title, err)
+		} else {
+			log.Printf("  -> Updated %d language(s) for song: %s", len(languages), title)
+		}
 	}
 
 	// Determine primary vs featured artists
@@ -375,12 +391,13 @@ func processFile(path string, updateExisting bool) {
 
 // processSongInTransaction handles song INSERT/UPDATE within a transaction
 // Returns the song ID (either existing or newly created)
-func processSongInTransaction(tx *sql.Tx, path, title string, albumID, track, duration, discNum, totalDiscs int, originalDate, label, releaseType string, songExists bool) (int, error) {
+func processSongInTransaction(tx *sql.Tx, path, title string, albumID, track, duration, discNum, totalDiscs int, originalDate, label, releaseType, releaseCountry string, songExists bool) (int, error) {
 	now := time.Now()
 	var err error
 
 	if songExists {
 		// Update existing song
+		// Only overwrite release_country when a non-empty value is present
 		_, err = tx.Exec(`
 			UPDATE songs SET
 				title = ?,
@@ -391,9 +408,10 @@ func processSongInTransaction(tx *sql.Tx, path, title string, albumID, track, du
 				total_discs = ?,
 				original_date = ?,
 				record_label = ?,
-				release_type = ?
+				release_type = ?,
+				release_country = CASE WHEN ? != '' THEN ? ELSE release_country END
 			WHERE path = ?
-		`, title, albumID, track, duration, discNum, totalDiscs, originalDate, label, releaseType, path)
+		`, title, albumID, track, duration, discNum, totalDiscs, originalDate, label, releaseType, releaseCountry, releaseCountry, path)
 		if err != nil {
 			return 0, fmt.Errorf("failed to update song: %w", err)
 		}
@@ -409,9 +427,9 @@ func processSongInTransaction(tx *sql.Tx, path, title string, albumID, track, du
 
 	// Insert new song
 	_, err = tx.Exec(`
-		INSERT INTO songs (path, title, album_id, track_number, duration, disc_number, total_discs, original_date, record_label, release_type, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-	`, path, title, albumID, track, duration, discNum, totalDiscs, originalDate, label, releaseType, now)
+		INSERT INTO songs (path, title, album_id, track_number, duration, disc_number, total_discs, original_date, record_label, release_type, release_country, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	`, path, title, albumID, track, duration, discNum, totalDiscs, originalDate, label, releaseType, releaseCountry, now)
 	if err != nil {
 		return 0, fmt.Errorf("failed to insert song: %w", err)
 	}
@@ -467,6 +485,38 @@ func getDuration(path string) int {
 	default:
 		return 0
 	}
+}
+
+// parseLanguages splits on ";", trims whitespace, removes empty entries,
+// and deduplicates (case-insensitive), returning a slice of unique languages.
+func parseLanguages(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+
+	parts := strings.Split(raw, ";")
+	seen := make(map[string]bool)
+	var result []string
+
+	for _, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed == "" {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		if !seen[lower] {
+			seen[lower] = true
+			result = append(result, trimmed)
+		}
+	}
+
+	return result
+}
+
+// normalizeLanguage is a convenience wrapper that returns a joined string.
+// Used by tests; the scanner itself uses parseLanguages.
+func normalizeLanguage(raw string) string {
+	return strings.Join(parseLanguages(raw), "; ")
 }
 
 func normalizeOriginalDate(originalDate string) string {

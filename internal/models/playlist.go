@@ -302,7 +302,8 @@ func getPlaylistItems(playlistID int) ([]PlaylistItem, error) {
 	query := `
         SELECT s.id, s.path, s.title, s.album_id, s.track_number,
                s.duration, s.disc_number, s.total_discs, s.original_date,
-               s.record_label, s.release_type, s.created_at,
+               s.record_label, s.release_type, s.release_country,
+               s.created_at,
                al.name, al.year, al.genre,
                pi.position
         FROM playlist_items pi
@@ -325,11 +326,13 @@ func getPlaylistItems(playlistID int) ([]PlaylistItem, error) {
 		var originalDate sql.NullString
 		var recordLabel sql.NullString
 		var releaseType sql.NullString
+		var releaseCountry sql.NullString
 		var position int
 
 		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
 			&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
-			&originalDate, &recordLabel, &releaseType, &song.CreatedAt,
+			&originalDate, &recordLabel, &releaseType, &releaseCountry,
+			&song.CreatedAt,
 			&song.Album, &song.Year, &genre, &position)
 		if err != nil {
 			continue
@@ -347,6 +350,9 @@ func getPlaylistItems(playlistID int) ([]PlaylistItem, error) {
 		if releaseType.Valid {
 			song.ReleaseType = releaseType.String
 		}
+		if releaseCountry.Valid {
+			song.ReleaseCountry = releaseCountry.String
+		}
 
 		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)
 		song.FeaturedArtists, _ = GetArtistsBySongID(song.ID, false)
@@ -354,6 +360,7 @@ func getPlaylistItems(playlistID int) ([]PlaylistItem, error) {
 		song.Engineers, _ = GetEngineersBySongID(song.ID)
 		song.Composers, _ = GetComposersBySongID(song.ID)
 		song.Lyricists, _ = GetLyricistsBySongID(song.ID)
+		song.Languages, _ = GetLanguagesBySongID(song.ID)
 
 		items = append(items, PlaylistItem{
 			Position: position,

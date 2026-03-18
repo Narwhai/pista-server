@@ -52,6 +52,10 @@ func RegisterRoutes(r *gin.Engine) {
 		// Label endpoints
 		api.GET("/labels/:name/albums", getAlbumsByLabel)
 
+		// Language endpoints
+		api.GET("/languages", getLanguages)
+		api.GET("/languages/:lang/songs", getSongsByLanguage)
+
 		// Artwork endpoints
 		api.GET("/artwork/:id", getArtwork)
 		api.GET("/album-artwork", getAlbumArtwork)
@@ -583,4 +587,28 @@ func getAlbumsByLabel(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, albums)
+}
+
+// Language handlers
+
+func getLanguages(c *gin.Context) {
+	languages, err := models.GetAllLanguages()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, languages)
+}
+
+func getSongsByLanguage(c *gin.Context) {
+	lang := c.Param("lang")
+
+	songs, err := models.GetSongsByLanguage(lang)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, songs)
 }

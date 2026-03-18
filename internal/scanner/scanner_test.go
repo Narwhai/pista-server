@@ -22,3 +22,43 @@ func TestIsAudioFile(t *testing.T) {
 		}
 	}
 }
+
+func TestNormalizeLanguage(t *testing.T) {
+	tests := []struct {
+		input    string
+		expected string
+	}{
+		// Empty / whitespace-only
+		{"", ""},
+		{"   ", ""},
+
+		// Single value
+		{"English", "English"},
+		{"  English  ", "English"},
+
+		// Multi-valued with semicolons
+		{"English;German", "English; German"},
+		{"English; German", "English; German"},
+		{" English ; German ; French ", "English; German; French"},
+
+		// Deduplication (case-insensitive)
+		{"English;english", "English"},
+		{"English;ENGLISH;english", "English"},
+		{"English;German;english;German", "English; German"},
+
+		// Empty entries after split
+		{"English;;German", "English; German"},
+		{";English;", "English"},
+		{";;;", ""},
+
+		// Whitespace-only entries after split
+		{"English; ; German", "English; German"},
+	}
+
+	for _, test := range tests {
+		result := normalizeLanguage(test.input)
+		if result != test.expected {
+			t.Errorf("normalizeLanguage(%q) = %q; want %q", test.input, result, test.expected)
+		}
+	}
+}

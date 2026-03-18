@@ -299,7 +299,7 @@ func GetAlbumByID(albumID int) (*Album, error) {
 	// Get songs
 	songsQuery := `
 		SELECT s.id, s.path, s.title, s.album_id, s.track_number, 
-			   s.duration, s.created_at
+			   s.duration, s.release_country, s.created_at
 		FROM songs s
 		WHERE s.album_id = ?
 		ORDER BY s.track_number, s.title
@@ -314,10 +314,16 @@ func GetAlbumByID(albumID int) (*Album, error) {
 	var songs []Song
 	for rows.Next() {
 		var song Song
+		var releaseCountry sql.NullString
+
 		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
-			&song.TrackNumber, &song.Duration, &song.CreatedAt)
+			&song.TrackNumber, &song.Duration, &releaseCountry, &song.CreatedAt)
 		if err != nil {
 			continue
+		}
+
+		if releaseCountry.Valid {
+			song.ReleaseCountry = releaseCountry.String
 		}
 
 		// Set album info
@@ -334,6 +340,7 @@ func GetAlbumByID(albumID int) (*Album, error) {
 		song.Engineers, _ = GetEngineersBySongID(song.ID)
 		song.Composers, _ = GetComposersBySongID(song.ID)
 		song.Lyricists, _ = GetLyricistsBySongID(song.ID)
+		song.Languages, _ = GetLanguagesBySongID(song.ID)
 
 		songs = append(songs, song)
 	}
