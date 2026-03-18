@@ -221,6 +221,13 @@ func createJunctionTableSchema() error {
 		FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE
 	);
 	CREATE INDEX IF NOT EXISTS idx_playlist_covers_playlist_id ON playlist_covers(playlist_id);
+
+	-- Settings table (key-value store for user preferences)
+	CREATE TABLE IF NOT EXISTS settings (
+		key TEXT PRIMARY KEY,
+		value TEXT NOT NULL,
+		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
 	`
 
 	_, err := DB.Exec(schema)

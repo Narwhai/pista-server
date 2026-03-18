@@ -74,6 +74,16 @@ func RegisterRoutes(r *gin.Engine) {
 		api.PATCH("/playlists/:id/reorder", reorderPlaylist)
 		api.POST("/playlists/:id/undo", undoPlaylist)
 
+		// Filesystem browsing
+		api.GET("/browse", browseDirectories)
+
+		// Settings endpoints
+		api.GET("/settings", getSettings)
+		api.PUT("/settings", putSettings)
+		api.GET("/settings/:key", getSetting)
+		api.PUT("/settings/:key", putSetting)
+		api.DELETE("/settings/:key", deleteSetting)
+
 		// Library management
 		api.POST("/scan", triggerScan)
 	}
