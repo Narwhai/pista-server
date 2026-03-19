@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -139,10 +140,31 @@ func DetectBPMWithAubio(path string) (float64, error) {
 	return parseBPMFromAubioOutput(string(output))
 }
 
-// parseBPMFromAubioOutput computes BPM from aubio tempo's stdout.
+// bpmSummaryRe matches aubio tempo's direct BPM summary output, e.g. "123.67 bpm".
+// Newer aubio versions (≥0.4.7) output a single summary line instead of beat timestamps.
+var bpmSummaryRe = regexp.MustCompile(`(?i)^\s*([\d.]+)\s*bpm\s*$`)
+
+// parseBPMFromAubioOutput extracts BPM from aubio tempo's stdout.
+// Handles two output formats:
+//  1. Direct BPM summary: a single line like "123.67 bpm" (aubio tempo ≥0.4.7)
+//  2. Beat timestamps: one float per line in seconds (aubiotrack / older aubio)
+//
 // Exported for testing.
 func parseBPMFromAubioOutput(output string) (float64, error) {
 	lines := strings.Split(strings.TrimSpace(output), "\n")
+
+	// --- Strategy 1: look for a direct "NNN.NN bpm" summary line ---
+	for _, line := range lines {
+		if m := bpmSummaryRe.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+			bpm, err := strconv.ParseFloat(m[1], 64)
+			if err == nil && bpm > 0 {
+				bpm = normalizeBPMRange(bpm)
+				return math.Round(bpm*10) / 10, nil
+			}
+		}
+	}
+
+	// --- Strategy 2: parse individual beat timestamps (aubiotrack output) ---
 	var timestamps []float64
 	for _, line := range lines {
 		line = strings.TrimSpace(line)

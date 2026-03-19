@@ -132,6 +132,27 @@ func TestParseBPMFromAubioOutput(t *testing.T) {
 1.250`,
 			wantBPM: 120.0, // 240 BPM raw, halved to 120
 		},
+		// --- aubio tempo direct BPM summary format (≥0.4.7) ---
+		{
+			name:    "direct BPM summary line",
+			output:  "123.67 bpm\n",
+			wantBPM: 123.7,
+		},
+		{
+			name:    "direct BPM summary with verbose prefix",
+			output:  "read 233.31s (10288868 samples in 20096 blocks of 512) from /path/to/file.flac at 44100Hz\n123.67 bpm\n",
+			wantBPM: 123.7,
+		},
+		{
+			name:    "direct BPM summary uppercase",
+			output:  "95.0 BPM\n",
+			wantBPM: 95.0,
+		},
+		{
+			name:    "direct BPM summary high value gets normalized",
+			output:  "240.0 bpm\n",
+			wantBPM: 120.0, // halved from 240
+		},
 	}
 
 	for _, tt := range tests {

@@ -420,6 +420,8 @@ func triggerScan(c *gin.Context) {
 			if err := scanner.ScanWithOptions(opts); err != nil {
 				log.Printf("Scan error: %v", err)
 			}
+			// Automatically run BPM analysis on songs missing BPM after scan
+			runPostScanBPMAnalysis()
 		}()
 		c.JSON(http.StatusOK, gin.H{"message": "Album rescan started", "album_id": req.AlbumID})
 		return
@@ -439,6 +441,8 @@ func triggerScan(c *gin.Context) {
 		if err := scanner.ScanWithOptions(opts); err != nil {
 			log.Printf("Scan error: %v", err)
 		}
+		// Automatically run BPM analysis on songs missing BPM after scan
+		runPostScanBPMAnalysis()
 	}()
 
 	c.JSON(http.StatusOK, gin.H{"message": "Scan started", "mode": string(mode), "path": req.Path})
@@ -704,7 +708,22 @@ func getSongsByLanguage(c *gin.Context) {
 	c.JSON(http.StatusOK, songs)
 }
 
-// --- BPM Analysis Endpoints ---
+// --- BPM Analysis ---
+
+// runPostScanBPMAnalysis starts batch BPM analysis after a scan completes.
+// It is a no-op if aubio is not available or analysis is already running.
+func runPostScanBPMAnalysis() {
+	if !aubioAvailable() {
+		log.Printf("Post-scan BPM analysis: skipped (aubio not available)")
+		return
+	}
+	if bpmProgress.Analyzing {
+		log.Printf("Post-scan BPM analysis: skipped (already in progress)")
+		return
+	}
+	log.Printf("Post-scan BPM analysis: starting automatic analysis")
+	analyzer.AnalyzeBatch(models.DB, analyzer.DefaultWorkers(), bpmProgress)
+}
 
 // bpmProgress is the global progress tracker for background BPM analysis.
 var bpmProgress = &analyzer.AnalysisProgress{}
