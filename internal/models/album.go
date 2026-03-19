@@ -299,7 +299,7 @@ func GetAlbumByID(albumID int) (*Album, error) {
 	// Get songs
 	songsQuery := `
 		SELECT s.id, s.path, s.title, s.album_id, s.track_number, 
-			   s.duration, s.release_country, s.created_at
+			   s.duration, s.release_country, s.bpm, s.bpm_source, s.created_at
 		FROM songs s
 		WHERE s.album_id = ?
 		ORDER BY s.track_number, s.title
@@ -315,15 +315,23 @@ func GetAlbumByID(albumID int) (*Album, error) {
 	for rows.Next() {
 		var song Song
 		var releaseCountry sql.NullString
+		var bpm sql.NullFloat64
+		var bpmSource sql.NullString
 
 		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
-			&song.TrackNumber, &song.Duration, &releaseCountry, &song.CreatedAt)
+			&song.TrackNumber, &song.Duration, &releaseCountry, &bpm, &bpmSource, &song.CreatedAt)
 		if err != nil {
 			continue
 		}
 
 		if releaseCountry.Valid {
 			song.ReleaseCountry = releaseCountry.String
+		}
+		if bpm.Valid {
+			song.BPM = &bpm.Float64
+		}
+		if bpmSource.Valid {
+			song.BPMSource = bpmSource.String
 		}
 
 		// Set album info

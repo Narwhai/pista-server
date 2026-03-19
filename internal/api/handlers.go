@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"web-music-player/internal/analyzer"
 	"web-music-player/internal/models"
 	"web-music-player/internal/scanner"
 
@@ -24,11 +25,17 @@ type ScanRequest struct {
 	AlbumID int    `json:"album_id"` // Only used when mode is "album"
 }
 
+type SongBPMUpdateRequest struct {
+	BPM *float64 `json:"bpm"`
+}
+
 func RegisterRoutes(r *gin.Engine) {
 	api := r.Group("/api")
 	{
 		// Song endpoints
 		api.GET("/songs", getSongs)
+		api.PATCH("/songs/:id/bpm", updateSongBPM)
+		api.POST("/songs/:id/bpm/analyze", analyzeSongBPM)
 		api.GET("/stream/:id", streamSong)
 		api.GET("/search", searchSongs)
 
@@ -86,6 +93,12 @@ func RegisterRoutes(r *gin.Engine) {
 
 		// Library management
 		api.POST("/scan", triggerScan)
+
+		// BPM analysis endpoints
+		api.GET("/songs/bpm", searchSongsByBPMRange)
+		api.POST("/bpm/analyze", triggerBPMAnalysis)
+		api.GET("/bpm/status", getBPMStatus)
+		api.GET("/bpm/distribution", getBPMDistribution)
 	}
 }
 
@@ -97,6 +110,74 @@ func getSongs(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, songs)
+}
+
+func updateSongBPM(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid song id"})
+		return
+	}
+
+	var req SongBPMUpdateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+
+	if req.BPM != nil && *req.BPM <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bpm must be greater than 0"})
+		return
+	}
+
+	if err := models.SetSongManualBPM(id, req.BPM); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	if req.BPM == nil {
+		c.JSON(http.StatusOK, gin.H{"id": id, "bpm": nil, "bpm_source": nil})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"id": id, "bpm": *req.BPM, "bpm_source": "manual"})
+}
+
+func analyzeSongBPM(c *gin.Context) {
+	if !aubioAvailable() {
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"error":   "aubio is not installed",
+			"install": "sudo pacman -S aubio (Arch) / sudo apt install aubio-tools (Debian/Ubuntu) / brew install aubio (macOS)",
+		})
+		return
+	}
+
+	id, err := strconv.Atoi(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid song id"})
+		return
+	}
+
+	var path string
+	err = models.DB.QueryRow("SELECT path FROM songs WHERE id = ?", id).Scan(&path)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "song not found"})
+		return
+	}
+
+	bpm, err := detectSongBPM(path)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	_, err = models.DB.Exec("UPDATE songs SET bpm = ?, bpm_source = 'aubio' WHERE id = ?", bpm, id)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"id": id, "bpm": bpm, "bpm_source": "aubio"})
 }
 
 func streamSong(c *gin.Context) {
@@ -621,4 +702,95 @@ func getSongsByLanguage(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, songs)
+}
+
+// --- BPM Analysis Endpoints ---
+
+// bpmProgress is the global progress tracker for background BPM analysis.
+var bpmProgress = &analyzer.AnalysisProgress{}
+var aubioAvailable = analyzer.IsAubioAvailable
+var detectSongBPM = analyzer.DetectBPMWithAubio
+
+func searchSongsByBPMRange(c *gin.Context) {
+	minStr := c.Query("min")
+	maxStr := c.Query("max")
+
+	minBPM, err := strconv.ParseFloat(minStr, 64)
+	if err != nil || minBPM <= 0 {
+		minBPM = 1
+	}
+	maxBPM, err := strconv.ParseFloat(maxStr, 64)
+	if err != nil || maxBPM <= 0 {
+		maxBPM = 999
+	}
+
+	songs, err := analyzer.GetSongsByBPMRange(models.DB, minBPM, maxBPM)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, songs)
+}
+
+func triggerBPMAnalysis(c *gin.Context) {
+	if !aubioAvailable() {
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"error":   "aubio is not installed",
+			"install": "sudo pacman -S aubio (Arch) / sudo apt install aubio-tools (Debian/Ubuntu) / brew install aubio (macOS)",
+		})
+		return
+	}
+
+	if bpmProgress.Analyzing {
+		snap := bpmProgress.Snapshot()
+		c.JSON(http.StatusConflict, gin.H{
+			"error":    "BPM analysis already in progress",
+			"analyzed": snap.Analyzed,
+			"pending":  snap.Pending,
+		})
+		return
+	}
+
+	go analyzer.AnalyzeBatch(models.DB, analyzer.DefaultWorkers(), bpmProgress)
+	c.JSON(http.StatusOK, gin.H{"message": "BPM analysis started"})
+}
+
+func getBPMStatus(c *gin.Context) {
+	stats, err := analyzer.GetBPMStatus(models.DB)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	result := gin.H{
+		"total":           stats["total"],
+		"analyzed":        stats["analyzed"],
+		"pending":         stats["pending"],
+		"from_tags":       stats["from_tags"],
+		"from_aubio":      stats["from_aubio"],
+		"manual":          stats["manual"],
+		"analyzing":       bpmProgress.Analyzing,
+		"aubio_available": aubioAvailable(),
+	}
+
+	// Include live progress if analysis is running
+	if bpmProgress.Analyzing {
+		snap := bpmProgress.Snapshot()
+		result["progress_analyzed"] = snap.Analyzed
+		result["progress_pending"] = snap.Pending
+		result["progress_failed"] = snap.Failed
+	}
+
+	c.JSON(http.StatusOK, result)
+}
+
+func getBPMDistribution(c *gin.Context) {
+	distribution, err := analyzer.GetBPMDistribution(models.DB)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, distribution)
 }

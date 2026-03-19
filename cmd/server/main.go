@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 
+	"web-music-player/internal/analyzer"
 	"web-music-player/internal/api"
 	"web-music-player/internal/models"
 
@@ -14,6 +15,11 @@ func main() {
 	// Initialize database
 	if err := models.InitDB(); err != nil {
 		log.Fatal("Failed to initialize database:", err)
+	}
+
+	// Run BPM schema migration (adds bpm/bpm_source columns if missing)
+	if err := analyzer.MigrateSchema(models.DB); err != nil {
+		log.Fatal("Failed to run BPM migration:", err)
 	}
 
 	r := gin.Default()

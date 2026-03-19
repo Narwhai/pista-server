@@ -181,9 +181,17 @@ func TestSongLanguagesInAlbumDetail(t *testing.T) {
 
 	songID1 := insertTestSong(t, "/test/song1.mp3", "Song 1", albumID, 1, 180, "US")
 	insertTestSongLanguages(t, songID1, []string{"eng"})
+	bpm1 := 120.5
+	if err := SetSongManualBPM(songID1, &bpm1); err != nil {
+		t.Fatalf("failed to set BPM for song 1: %v", err)
+	}
 
 	songID2 := insertTestSong(t, "/test/song2.mp3", "Song 2", albumID, 2, 200, "DE")
 	insertTestSongLanguages(t, songID2, []string{"ger", "eng"})
+	bpm2 := 98.0
+	if err := SetSongManualBPM(songID2, &bpm2); err != nil {
+		t.Fatalf("failed to set BPM for song 2: %v", err)
+	}
 
 	// Insert song_artists
 	DB.Exec("INSERT INTO song_artists (song_id, artist_id, is_primary, position) VALUES (?, ?, 1, 0)", songID1, artistID)
@@ -203,6 +211,12 @@ func TestSongLanguagesInAlbumDetail(t *testing.T) {
 	}
 	if len(album.Songs[1].Languages) != 2 || album.Songs[1].Languages[0] != "ger" || album.Songs[1].Languages[1] != "eng" {
 		t.Errorf("song 2: expected languages [ger, eng], got %v", album.Songs[1].Languages)
+	}
+	if album.Songs[0].BPM == nil || *album.Songs[0].BPM != bpm1 || album.Songs[0].BPMSource != "manual" {
+		t.Errorf("song 1: expected BPM %.1f/manual, got %#v/%q", bpm1, album.Songs[0].BPM, album.Songs[0].BPMSource)
+	}
+	if album.Songs[1].BPM == nil || *album.Songs[1].BPM != bpm2 || album.Songs[1].BPMSource != "manual" {
+		t.Errorf("song 2: expected BPM %.1f/manual, got %#v/%q", bpm2, album.Songs[1].BPM, album.Songs[1].BPMSource)
 	}
 }
 
@@ -316,6 +330,10 @@ func TestSongLanguagesInPlaylist(t *testing.T) {
 
 	songID := insertTestSong(t, "/test/song1.mp3", "Test Song", albumID, 1, 180, "JP")
 	InsertSongLanguages(songID, []string{"jpn"})
+	bpm := 110.0
+	if err := SetSongManualBPM(songID, &bpm); err != nil {
+		t.Fatalf("failed to set BPM: %v", err)
+	}
 
 	playlist, err := CreatePlaylist("Test Playlist")
 	if err != nil {
@@ -342,6 +360,9 @@ func TestSongLanguagesInPlaylist(t *testing.T) {
 	}
 	if item.Song.ReleaseCountry != "JP" {
 		t.Errorf("expected release_country 'JP', got %q", item.Song.ReleaseCountry)
+	}
+	if item.Song.BPM == nil || *item.Song.BPM != bpm || item.Song.BPMSource != "manual" {
+		t.Errorf("expected BPM %.1f/manual, got %#v/%q", bpm, item.Song.BPM, item.Song.BPMSource)
 	}
 }
 

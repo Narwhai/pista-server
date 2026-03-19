@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"web-music-player/internal/analyzer"
 	"web-music-player/internal/models"
 
 	"github.com/dhowden/tag"
@@ -55,6 +56,9 @@ func ScanWithOptions(opts ScanOptions) error {
 			if err != nil {
 				return err
 			}
+			if info.IsDir() && shouldSkipDirectory(path) {
+				return filepath.SkipDir
+			}
 			if !info.IsDir() && isAudioFile(path) {
 				processFile(path, false) // quick mode - skip existing
 			}
@@ -64,6 +68,9 @@ func ScanWithOptions(opts ScanOptions) error {
 		return filepath.Walk(opts.Path, func(path string, info os.FileInfo, err error) error {
 			if err != nil {
 				return err
+			}
+			if info.IsDir() && shouldSkipDirectory(path) {
+				return filepath.SkipDir
 			}
 			if !info.IsDir() && isAudioFile(path) {
 				processFile(path, true) // full mode - update existing
@@ -100,7 +107,16 @@ func scanAlbumByID(albumID int) error {
 	return nil
 }
 
+func shouldSkipDirectory(path string) bool {
+	base := filepath.Base(path)
+	return base == "__MACOSX"
+}
+
 func isAudioFile(path string) bool {
+	base := filepath.Base(path)
+	if strings.HasPrefix(base, "._") {
+		return false
+	}
 	ext := strings.ToLower(filepath.Ext(path))
 	return ext == ".mp3" || ext == ".flac" || ext == ".ogg" || ext == ".m4a"
 }
@@ -239,6 +255,7 @@ func processFile(path string, updateExisting bool) {
 
 	track, _ := m.Track()
 	duration := getDuration(path)
+	bpmFromTag := analyzer.ExtractBPMFromTags(m)
 
 	// Normalize language: split on ";", trim whitespace, ignore empty, deduplicate
 	languages := parseLanguages(languageRaw)
@@ -293,6 +310,19 @@ func processFile(path string, updateExisting bool) {
 		log.Printf("Updated existing song: %s (ID: %d)", title, songID)
 	} else {
 		log.Printf("Added new song: %s (ID: %d)", title, songID)
+	}
+
+	// Store BPM from embedded tag (if present and no manual override exists)
+	if bpmFromTag > 0 {
+		// Only overwrite if not manually set
+		_, err := models.DB.Exec(
+			"UPDATE songs SET bpm = ?, bpm_source = 'tag' WHERE id = ? AND (bpm_source IS NULL OR bpm_source != 'manual')",
+			bpmFromTag, songID)
+		if err != nil {
+			log.Printf("Error updating BPM for song '%s': %v", title, err)
+		} else {
+			log.Printf("  -> BPM from tag: %.1f for song: %s", bpmFromTag, title)
+		}
 	}
 
 	// Insert producers

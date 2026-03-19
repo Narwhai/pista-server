@@ -70,10 +70,13 @@ func createJunctionTableSchema() error {
 		record_label TEXT,
 		release_type TEXT,
 		release_country TEXT,
+		bpm REAL,
+		bpm_source TEXT,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE
 	);
 	CREATE INDEX IF NOT EXISTS idx_song_title ON songs(title);
+	CREATE INDEX IF NOT EXISTS idx_song_bpm ON songs(bpm);
 	CREATE INDEX IF NOT EXISTS idx_song_album_id ON songs(album_id);
 	CREATE INDEX IF NOT EXISTS idx_song_track_number ON songs(track_number);
 

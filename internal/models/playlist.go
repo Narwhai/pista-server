@@ -303,6 +303,7 @@ func getPlaylistItems(playlistID int) ([]PlaylistItem, error) {
         SELECT s.id, s.path, s.title, s.album_id, s.track_number,
                s.duration, s.disc_number, s.total_discs, s.original_date,
                s.record_label, s.release_type, s.release_country,
+               s.bpm, s.bpm_source,
                s.created_at,
                al.name, al.year, al.genre,
                pi.position
@@ -327,11 +328,14 @@ func getPlaylistItems(playlistID int) ([]PlaylistItem, error) {
 		var recordLabel sql.NullString
 		var releaseType sql.NullString
 		var releaseCountry sql.NullString
+		var bpm sql.NullFloat64
+		var bpmSource sql.NullString
 		var position int
 
 		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
 			&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
 			&originalDate, &recordLabel, &releaseType, &releaseCountry,
+			&bpm, &bpmSource,
 			&song.CreatedAt,
 			&song.Album, &song.Year, &genre, &position)
 		if err != nil {
@@ -352,6 +356,12 @@ func getPlaylistItems(playlistID int) ([]PlaylistItem, error) {
 		}
 		if releaseCountry.Valid {
 			song.ReleaseCountry = releaseCountry.String
+		}
+		if bpm.Valid {
+			song.BPM = &bpm.Float64
+		}
+		if bpmSource.Valid {
+			song.BPMSource = bpmSource.String
 		}
 
 		song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)

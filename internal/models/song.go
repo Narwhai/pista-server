@@ -21,6 +21,8 @@ type DbSong struct {
 	RecordLabel    string
 	ReleaseType    string
 	ReleaseCountry string
+	BPM            sql.NullFloat64
+	BPMSource      sql.NullString
 	CreatedAt      time.Time `json:"created_at"`
 }
 
@@ -44,6 +46,8 @@ type Song struct {
 	ReleaseType     string    `json:"release_type,omitempty"`
 	Languages       []string  `json:"languages"`
 	ReleaseCountry  string    `json:"release_country,omitempty"`
+	BPM             *float64  `json:"bpm,omitempty"`
+	BPMSource       string    `json:"bpm_source,omitempty"`
 	Producers       []Artist  `json:"producers,omitempty"`
 	Engineers       []Artist  `json:"engineers,omitempty"`
 	Composers       []Artist  `json:"composers,omitempty"`
@@ -57,6 +61,7 @@ func GetAllSongs() ([]Song, error) {
 		SELECT s.id, s.path, s.title, s.album_id, s.track_number, 
 			   s.duration, s.disc_number, s.total_discs, s.original_date,
 			   s.record_label, s.release_type, s.release_country,
+			   s.bpm, s.bpm_source,
 			   s.created_at,
 			   al.name, al.year, al.genre
 		FROM songs s
@@ -78,10 +83,13 @@ func GetAllSongs() ([]Song, error) {
 		var recordLabel sql.NullString
 		var releaseType sql.NullString
 		var releaseCountry sql.NullString
+		var bpm sql.NullFloat64
+		var bpmSource sql.NullString
 
 		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
 			&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
 			&originalDate, &recordLabel, &releaseType, &releaseCountry,
+			&bpm, &bpmSource,
 			&song.CreatedAt,
 			&song.Album, &song.Year, &genre)
 		if err != nil {
@@ -102,6 +110,12 @@ func GetAllSongs() ([]Song, error) {
 		}
 		if releaseCountry.Valid {
 			song.ReleaseCountry = releaseCountry.String
+		}
+		if bpm.Valid {
+			song.BPM = &bpm.Float64
+		}
+		if bpmSource.Valid {
+			song.BPMSource = bpmSource.String
 		}
 
 		// Get primary and featured artists
@@ -157,6 +171,7 @@ func GetArtistsBySongID(songID int, isPrimary bool) ([]Artist, error) {
 //
 //	s.duration, s.disc_number, s.total_discs, s.original_date,
 //	s.record_label, s.release_type, s.release_country,
+//	s.bpm, s.bpm_source,
 //	s.created_at, al.name, al.year, al.genre
 func scanSongRow(scanner interface{ Scan(...any) error }) (Song, error) {
 	var song Song
@@ -165,10 +180,13 @@ func scanSongRow(scanner interface{ Scan(...any) error }) (Song, error) {
 	var recordLabel sql.NullString
 	var releaseType sql.NullString
 	var releaseCountry sql.NullString
+	var bpm sql.NullFloat64
+	var bpmSource sql.NullString
 
 	err := scanner.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
 		&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
 		&originalDate, &recordLabel, &releaseType, &releaseCountry,
+		&bpm, &bpmSource,
 		&song.CreatedAt,
 		&song.Album, &song.Year, &genre)
 	if err != nil {
@@ -190,6 +208,12 @@ func scanSongRow(scanner interface{ Scan(...any) error }) (Song, error) {
 	if releaseCountry.Valid {
 		song.ReleaseCountry = releaseCountry.String
 	}
+	if bpm.Valid {
+		song.BPM = &bpm.Float64
+	}
+	if bpmSource.Valid {
+		song.BPMSource = bpmSource.String
+	}
 
 	return song, nil
 }
@@ -209,6 +233,7 @@ func populateSongRelations(song *Song) {
 const songSelectColumns = `s.id, s.path, s.title, s.album_id, s.track_number,
 			   s.duration, s.disc_number, s.total_discs, s.original_date,
 			   s.record_label, s.release_type, s.release_country,
+			   s.bpm, s.bpm_source,
 			   s.created_at,
 			   al.name, al.year, al.genre`
 
@@ -656,11 +681,14 @@ func GetArtistCredits(artistName string) ([]CreditEntry, error) {
 		var recordLabel sql.NullString
 		var releaseType sql.NullString
 		var releaseCountry sql.NullString
+		var bpm sql.NullFloat64
+		var bpmSource sql.NullString
 		var roleFeatured, roleProducer, roleEngineer, roleComposer, roleLyricist sql.NullString
 
 		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
 			&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
 			&originalDate, &recordLabel, &releaseType, &releaseCountry,
+			&bpm, &bpmSource,
 			&song.CreatedAt,
 			&song.Album, &song.Year, &genre,
 			&roleFeatured, &roleProducer, &roleEngineer, &roleComposer, &roleLyricist)
@@ -687,6 +715,12 @@ func GetArtistCredits(artistName string) ([]CreditEntry, error) {
 		}
 		if releaseCountry.Valid {
 			song.ReleaseCountry = releaseCountry.String
+		}
+		if bpm.Valid {
+			song.BPM = &bpm.Float64
+		}
+		if bpmSource.Valid {
+			song.BPMSource = bpmSource.String
 		}
 
 		// Collect roles
@@ -933,4 +967,34 @@ func GetSongsByLanguage(language string) ([]Song, error) {
 	}
 
 	return songs, nil
+}
+
+// SetSongManualBPM sets or clears a song's manually assigned BPM.
+// When bpm is nil, both bpm and bpm_source are cleared.
+// When bpm is non-nil, bpm_source is set to 'manual'.
+func SetSongManualBPM(songID int, bpm *float64) error {
+	if bpm == nil {
+		_, err := DB.Exec(`
+			UPDATE songs
+			SET bpm = NULL,
+			    bpm_source = NULL
+			WHERE id = ?
+		`, songID)
+		if err != nil {
+			return fmt.Errorf("failed to clear song BPM: %w", err)
+		}
+		return nil
+	}
+
+	_, err := DB.Exec(`
+		UPDATE songs
+		SET bpm = ?,
+		    bpm_source = 'manual'
+		WHERE id = ?
+	`, *bpm, songID)
+	if err != nil {
+		return fmt.Errorf("failed to update song BPM: %w", err)
+	}
+
+	return nil
 }
