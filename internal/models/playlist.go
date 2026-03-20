@@ -69,6 +69,46 @@ func GetPlaylists() ([]PlaylistSummary, error) {
 	return playlists, nil
 }
 
+func SearchPlaylists(searchQuery string) ([]PlaylistSummary, error) {
+	query := `
+        SELECT DISTINCT p.id, p.name, p.created_at, p.updated_at,
+               (SELECT COUNT(*) FROM playlist_items pi2 WHERE pi2.playlist_id = p.id) as item_count,
+               (SELECT COALESCE(SUM(s2.duration), 0) FROM playlist_items pi2 JOIN songs s2 ON pi2.song_id = s2.id WHERE pi2.playlist_id = p.id) as total_duration,
+               pc.path
+        FROM playlists p
+        LEFT JOIN playlist_items pi ON p.id = pi.playlist_id
+        LEFT JOIN songs s ON pi.song_id = s.id
+        LEFT JOIN song_artists sa ON s.id = sa.song_id
+        LEFT JOIN artists a ON sa.artist_id = a.id
+        LEFT JOIN albums al ON s.album_id = al.id
+        LEFT JOIN playlist_covers pc ON p.id = pc.playlist_id
+        WHERE p.name LIKE ? OR s.title LIKE ? OR a.name LIKE ? OR al.name LIKE ?
+        ORDER BY p.updated_at DESC, p.name
+    `
+
+	searchPattern := "%" + searchQuery + "%"
+	rows, err := DB.Query(query, searchPattern, searchPattern, searchPattern, searchPattern)
+	if err != nil {
+		return nil, fmt.Errorf("failed to search playlists: %w", err)
+	}
+	defer rows.Close()
+
+	var playlists []PlaylistSummary
+	for rows.Next() {
+		var playlist PlaylistSummary
+		var coverPath sql.NullString
+		err := rows.Scan(&playlist.ID, &playlist.Name, &playlist.CreatedAt, &playlist.UpdatedAt, &playlist.ItemCount, &playlist.Duration, &coverPath)
+		if err != nil {
+			continue
+		}
+		playlist.HasCustomCover = coverPath.Valid && coverPath.String != ""
+		playlist.CoverAlbumIDs, _ = getPlaylistCoverAlbumIDs(playlist.ID)
+		playlists = append(playlists, playlist)
+	}
+
+	return playlists, nil
+}
+
 func GetPlaylistByID(id int) (*Playlist, error) {
 	var playlist Playlist
 	var coverPath sql.NullString

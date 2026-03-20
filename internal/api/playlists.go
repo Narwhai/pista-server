@@ -39,6 +39,22 @@ func getPlaylists(c *gin.Context) {
 	c.JSON(http.StatusOK, playlists)
 }
 
+func searchPlaylists(c *gin.Context) {
+	query := c.Query("q")
+	if query == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Query parameter 'q' is required"})
+		return
+	}
+
+	playlists, err := models.SearchPlaylists(query)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, playlists)
+}
+
 func getPlaylistByID(c *gin.Context) {
 	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {

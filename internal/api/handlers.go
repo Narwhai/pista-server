@@ -71,6 +71,7 @@ func RegisterRoutes(r *gin.Engine) {
 
 		// Playlist endpoints
 		api.GET("/playlists", getPlaylists)
+		api.GET("/playlists/search", searchPlaylists)
 		api.GET("/playlists/:id", getPlaylistByID)
 		api.GET("/playlists/:id/cover", getPlaylistCover)
 		api.POST("/playlists", createPlaylist)
