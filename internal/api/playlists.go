@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"web-music-player/internal/artwork"
 	"web-music-player/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -231,7 +232,20 @@ func getPlaylistCover(c *gin.Context) {
 		return
 	}
 
-	c.File(path)
+	targetSize, wantResize := artwork.ParseSizeParam(c.Query("size"))
+	if !wantResize {
+		c.File(path)
+		return
+	}
+
+	cachePath, err := artwork.GetOrCreateResizedFile(path, targetSize)
+	if err != nil {
+		c.File(path) // fall back to original
+		return
+	}
+
+	c.Header("Content-Type", "image/jpeg")
+	c.File(cachePath)
 }
 
 func uploadPlaylistCover(c *gin.Context) {

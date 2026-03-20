@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"web-music-player/internal/analyzer"
+	"web-music-player/internal/artwork"
 	"web-music-player/internal/models"
 	"web-music-player/internal/scanner"
 
@@ -225,6 +226,8 @@ func getArtwork(c *gin.Context) {
 		return
 	}
 
+	targetSize, wantResize := artwork.ParseSizeParam(c.Query("size"))
+
 	f, err := os.Open(path)
 	if err != nil {
 		c.Status(http.StatusNotFound)
@@ -236,6 +239,14 @@ func getArtwork(c *gin.Context) {
 	if err == nil && m.Picture() != nil {
 		// Embedded artwork found
 		picture := m.Picture()
+		if wantResize {
+			resized, err := artwork.GetOrCreateResizedData(picture.Data, path, targetSize)
+			if err == nil {
+				c.Data(http.StatusOK, "image/jpeg", resized)
+				return
+			}
+			// Fall back to original on resize error.
+		}
 		c.Data(http.StatusOK, picture.MIMEType, picture.Data)
 		return
 	}
@@ -252,15 +263,9 @@ func getArtwork(c *gin.Context) {
 		for _, ext := range imageExts {
 			coverPath := filepath.Join(dir, name+strings.ToLower(ext))
 			if _, err := os.Stat(coverPath); err == nil {
-				c.File(coverPath)
+				serveFileWithOptionalResize(c, coverPath, targetSize, wantResize)
 				return
 			}
-			// Try uppercase extension
-			// coverPathUpper := filepath.Join(dir, name+strings.ToUpper(ext))
-			// if _, err := os.Stat(coverPathUpper); err == nil {
-			// 	c.File(coverPathUpper)
-			// 	return
-			// }
 		}
 	}
 
@@ -271,7 +276,7 @@ func getArtwork(c *gin.Context) {
 			if !entry.IsDir() {
 				ext := strings.ToLower(filepath.Ext(entry.Name()))
 				if slices.Contains(imageExts, ext) {
-					c.File(filepath.Join(dir, entry.Name()))
+					serveFileWithOptionalResize(c, filepath.Join(dir, entry.Name()), targetSize, wantResize)
 					return
 				}
 			}
@@ -308,7 +313,8 @@ func getAlbumArtwork(c *gin.Context) {
 		return
 	}
 
-	serveAlbumArtworkFromPath(c, path)
+	targetSize, wantResize := artwork.ParseSizeParam(c.Query("size"))
+	serveAlbumArtworkFromPath(c, path, targetSize, wantResize)
 }
 
 func getAlbumArtworkByID(c *gin.Context) {
@@ -327,10 +333,11 @@ func getAlbumArtworkByID(c *gin.Context) {
 		return
 	}
 
-	serveAlbumArtworkFromPath(c, path)
+	targetSize, wantResize := artwork.ParseSizeParam(c.Query("size"))
+	serveAlbumArtworkFromPath(c, path, targetSize, wantResize)
 }
 
-func serveAlbumArtworkFromPath(c *gin.Context, songPath string) {
+func serveAlbumArtworkFromPath(c *gin.Context, songPath string, targetSize int, wantResize bool) {
 	dir := filepath.Dir(songPath)
 
 	// Preferred cover filenames (case-insensitive)
@@ -342,13 +349,13 @@ func serveAlbumArtworkFromPath(c *gin.Context, songPath string) {
 		for _, ext := range imageExts {
 			coverPath := filepath.Join(dir, name+ext)
 			if _, err := os.Stat(coverPath); err == nil {
-				c.File(coverPath)
+				serveFileWithOptionalResize(c, coverPath, targetSize, wantResize)
 				return
 			}
 			// Try uppercase extension
 			coverPathUpper := filepath.Join(dir, name+strings.ToUpper(ext))
 			if _, err := os.Stat(coverPathUpper); err == nil {
-				c.File(coverPathUpper)
+				serveFileWithOptionalResize(c, coverPathUpper, targetSize, wantResize)
 				return
 			}
 		}
@@ -361,7 +368,7 @@ func serveAlbumArtworkFromPath(c *gin.Context, songPath string) {
 			if !entry.IsDir() {
 				ext := strings.ToLower(filepath.Ext(entry.Name()))
 				if slices.Contains(imageExts, ext) {
-					c.File(filepath.Join(dir, entry.Name()))
+					serveFileWithOptionalResize(c, filepath.Join(dir, entry.Name()), targetSize, wantResize)
 					return
 				}
 			}
@@ -375,12 +382,37 @@ func serveAlbumArtworkFromPath(c *gin.Context, songPath string) {
 		m, err := tag.ReadFrom(f)
 		if err == nil && m.Picture() != nil {
 			picture := m.Picture()
+			if wantResize {
+				resized, err := artwork.GetOrCreateResizedData(picture.Data, songPath, targetSize)
+				if err == nil {
+					c.Data(http.StatusOK, "image/jpeg", resized)
+					return
+				}
+			}
 			c.Data(http.StatusOK, picture.MIMEType, picture.Data)
 			return
 		}
 	}
 
 	c.Status(http.StatusNotFound)
+}
+
+// serveFileWithOptionalResize serves an image file, resizing it if requested.
+func serveFileWithOptionalResize(c *gin.Context, filePath string, targetSize int, wantResize bool) {
+	if !wantResize {
+		c.File(filePath)
+		return
+	}
+
+	cachePath, err := artwork.GetOrCreateResizedFile(filePath, targetSize)
+	if err != nil {
+		// Fall back to the original file on resize error.
+		c.File(filePath)
+		return
+	}
+
+	c.Header("Content-Type", "image/jpeg")
+	c.File(cachePath)
 }
 
 func triggerScan(c *gin.Context) {
