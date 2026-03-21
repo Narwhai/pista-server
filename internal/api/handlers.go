@@ -101,6 +101,12 @@ func RegisterRoutes(r *gin.Engine) {
 		api.POST("/bpm/analyze", triggerBPMAnalysis)
 		api.GET("/bpm/status", getBPMStatus)
 		api.GET("/bpm/distribution", getBPMDistribution)
+
+		// Play history endpoints
+		api.POST("/play-history", recordPlay)
+		api.GET("/play-history", getPlayHistory)
+		api.GET("/play-history/recent-songs", getRecentSongs)
+		api.GET("/play-history/recent-albums", getRecentAlbums)
 	}
 }
 
@@ -845,4 +851,87 @@ func getBPMDistribution(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, distribution)
+}
+
+// ─── Play History ────────────────────────────────────────────────────────────
+
+type RecordPlayRequest struct {
+	SongID int `json:"song_id"`
+}
+
+func recordPlay(c *gin.Context) {
+	var req RecordPlayRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if req.SongID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "song_id is required"})
+		return
+	}
+
+	if err := models.RecordPlay(req.SongID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusCreated, gin.H{"status": "ok"})
+}
+
+func getRecentSongs(c *gin.Context) {
+	limit := 5
+	if l := c.Query("limit"); l != "" {
+		if parsed, err := strconv.Atoi(l); err == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+
+	entries, err := models.GetRecentSongs(limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, entries)
+}
+
+func getRecentAlbums(c *gin.Context) {
+	limit := 5
+	if l := c.Query("limit"); l != "" {
+		if parsed, err := strconv.Atoi(l); err == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+
+	albums, err := models.GetRecentAlbums(limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, albums)
+}
+
+func getPlayHistory(c *gin.Context) {
+	limit := 100
+	offset := 0
+
+	if l := c.Query("limit"); l != "" {
+		if parsed, err := strconv.Atoi(l); err == nil && parsed > 0 {
+			limit = parsed
+		}
+	}
+	if o := c.Query("offset"); o != "" {
+		if parsed, err := strconv.Atoi(o); err == nil && parsed >= 0 {
+			offset = parsed
+		}
+	}
+
+	entries, err := models.GetPlayHistory(limit, offset)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, entries)
 }

@@ -231,6 +231,17 @@ func createJunctionTableSchema() error {
 		value TEXT NOT NULL,
 		updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 	);
+
+	-- Play history table (tracks individual listen events)
+	CREATE TABLE IF NOT EXISTS play_history (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		song_id INTEGER NOT NULL,
+		played_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		play_duration INTEGER,
+		FOREIGN KEY (song_id) REFERENCES songs(id) ON DELETE CASCADE
+	);
+	CREATE INDEX IF NOT EXISTS idx_play_history_song_id ON play_history(song_id);
+	CREATE INDEX IF NOT EXISTS idx_play_history_played_at ON play_history(played_at);
 	`
 
 	_, err := DB.Exec(schema)

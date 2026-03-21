@@ -22,6 +22,11 @@ func main() {
 		log.Fatal("Failed to run BPM migration:", err)
 	}
 
+	// Run models schema migration (adds play_count to songs, etc.)
+	if err := models.MigrateSchema(models.DB); err != nil {
+		log.Fatal("Failed to run models migration:", err)
+	}
+
 	r := gin.Default()
 
 	// CORS middleware

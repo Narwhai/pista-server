@@ -48,6 +48,7 @@ type Song struct {
 	ReleaseCountry  string    `json:"release_country,omitempty"`
 	BPM             *float64  `json:"bpm,omitempty"`
 	BPMSource       string    `json:"bpm_source,omitempty"`
+	PlayCount       int       `json:"play_count"`
 	Producers       []Artist  `json:"producers,omitempty"`
 	Engineers       []Artist  `json:"engineers,omitempty"`
 	Composers       []Artist  `json:"composers,omitempty"`
@@ -61,7 +62,7 @@ func GetAllSongs() ([]Song, error) {
 		SELECT s.id, s.path, s.title, s.album_id, s.track_number, 
 			   s.duration, s.disc_number, s.total_discs, s.original_date,
 			   s.record_label, s.release_type, s.release_country,
-			   s.bpm, s.bpm_source,
+			   s.bpm, s.bpm_source, s.play_count,
 			   s.created_at,
 			   al.name, al.year, al.genre
 		FROM songs s
@@ -89,7 +90,7 @@ func GetAllSongs() ([]Song, error) {
 		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
 			&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
 			&originalDate, &recordLabel, &releaseType, &releaseCountry,
-			&bpm, &bpmSource,
+			&bpm, &bpmSource, &song.PlayCount,
 			&song.CreatedAt,
 			&song.Album, &song.Year, &genre)
 		if err != nil {
@@ -186,7 +187,7 @@ func scanSongRow(scanner interface{ Scan(...any) error }) (Song, error) {
 	err := scanner.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
 		&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
 		&originalDate, &recordLabel, &releaseType, &releaseCountry,
-		&bpm, &bpmSource,
+		&bpm, &bpmSource, &song.PlayCount,
 		&song.CreatedAt,
 		&song.Album, &song.Year, &genre)
 	if err != nil {
@@ -233,7 +234,7 @@ func populateSongRelations(song *Song) {
 const songSelectColumns = `s.id, s.path, s.title, s.album_id, s.track_number,
 			   s.duration, s.disc_number, s.total_discs, s.original_date,
 			   s.record_label, s.release_type, s.release_country,
-			   s.bpm, s.bpm_source,
+			   s.bpm, s.bpm_source, s.play_count,
 			   s.created_at,
 			   al.name, al.year, al.genre`
 
