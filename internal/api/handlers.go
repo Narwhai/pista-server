@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"web-music-player/internal/analyzer"
 	"web-music-player/internal/artwork"
@@ -22,7 +23,7 @@ import (
 // ScanRequest represents the request body for the scan endpoint
 type ScanRequest struct {
 	Path    string `json:"path"`
-	Mode    string `json:"mode"`    // "quick", "full", or "album"
+	Mode    string `json:"mode"`     // "quick", "full", or "album"
 	AlbumID int    `json:"album_id"` // Only used when mode is "album"
 }
 
@@ -92,6 +93,14 @@ func RegisterRoutes(r *gin.Engine) {
 		api.GET("/settings/:key", getSetting)
 		api.PUT("/settings/:key", putSetting)
 		api.DELETE("/settings/:key", deleteSetting)
+
+		// Last.fm scrobbling endpoints
+		api.GET("/lastfm/status", getLastfmStatus)
+		api.GET("/lastfm/auth-url", getLastfmAuthURL)
+		api.POST("/lastfm/auth", postLastfmAuth)
+		api.DELETE("/lastfm/auth", deleteLastfmAuth)
+		api.POST("/lastfm/now-playing", postLastfmNowPlaying)
+		api.POST("/lastfm/scrobble", postLastfmScrobble)
 
 		// Library management
 		api.POST("/scan", triggerScan)
@@ -857,6 +866,8 @@ func getBPMDistribution(c *gin.Context) {
 
 type RecordPlayRequest struct {
 	SongID int `json:"song_id"`
+	// PlayedAt is the playback start time (unix seconds) reported by the client.
+	PlayedAt int64 `json:"played_at"`
 }
 
 func recordPlay(c *gin.Context) {
@@ -865,12 +876,12 @@ func recordPlay(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if req.SongID <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "song_id is required"})
+	if req.SongID <= 0 || req.PlayedAt <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "song_id and played_at are required"})
 		return
 	}
 
-	if err := models.RecordPlay(req.SongID); err != nil {
+	if err := models.RecordPlay(req.SongID, time.Unix(req.PlayedAt, 0).UTC()); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}

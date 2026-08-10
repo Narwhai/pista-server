@@ -242,6 +242,27 @@ func createJunctionTableSchema() error {
 	);
 	CREATE INDEX IF NOT EXISTS idx_play_history_song_id ON play_history(song_id);
 	CREATE INDEX IF NOT EXISTS idx_play_history_played_at ON play_history(played_at);
+
+	-- Scrobble queue table (pending Last.fm scrobbles with payload snapshots;
+	-- played_at and next_retry_at are unix seconds)
+	CREATE TABLE IF NOT EXISTS scrobble_queue (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		song_id INTEGER NOT NULL,
+		played_at INTEGER NOT NULL,
+		artist TEXT NOT NULL,
+		track TEXT NOT NULL,
+		album TEXT NOT NULL,
+		album_artist TEXT NOT NULL,
+		track_number INTEGER NOT NULL,
+		duration INTEGER NOT NULL,
+		status TEXT NOT NULL,
+		attempts INTEGER NOT NULL,
+		next_retry_at INTEGER NOT NULL,
+		last_error TEXT NOT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		UNIQUE(song_id, played_at)
+	);
+	CREATE INDEX IF NOT EXISTS idx_scrobble_queue_due ON scrobble_queue(status, next_retry_at);
 	`
 
 	_, err := DB.Exec(schema)

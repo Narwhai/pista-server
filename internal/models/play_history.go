@@ -7,11 +7,14 @@ import (
 )
 
 // PlayHistoryEntry represents a single play event with full song details.
+// ScrobbleStatus is the Last.fm scrobble state for this play
+// ("pending"/"scrobbled"/"failed"), or nil when no scrobble was queued.
 type PlayHistoryEntry struct {
-	ID           int       `json:"id"`
-	PlayedAt     time.Time `json:"played_at"`
-	PlayDuration *int      `json:"play_duration,omitempty"`
-	Song         Song      `json:"song"`
+	ID             int       `json:"id"`
+	PlayedAt       time.Time `json:"played_at"`
+	PlayDuration   *int      `json:"play_duration,omitempty"`
+	ScrobbleStatus *string   `json:"scrobble_status,omitempty"`
+	Song           Song      `json:"song"`
 }
 
 // RecentAlbum pairs an AlbumSummary with the timestamp of its most recent play.
@@ -22,7 +25,9 @@ type RecentAlbum struct {
 
 // RecordPlay inserts a play history event and atomically increments the song's
 // play_count counter. Both writes happen in a single transaction.
-func RecordPlay(songID int) error {
+// playedAt is the playback start time reported by the client; it is stored
+// verbatim so it can be joined against scrobble_queue entries.
+func RecordPlay(songID int, playedAt time.Time) error {
 	tx, err := DB.Begin()
 	if err != nil {
 		return fmt.Errorf("failed to begin transaction: %w", err)
@@ -30,7 +35,8 @@ func RecordPlay(songID int) error {
 	defer func() { _ = tx.Rollback() }()
 
 	if _, err = tx.Exec(
-		"INSERT INTO play_history (song_id) VALUES (?)", songID,
+		"INSERT INTO play_history (song_id, played_at) VALUES (?, ?)",
+		songID, playedAt.UTC().Format("2006-01-02 15:04:05"),
 	); err != nil {
 		return fmt.Errorf("failed to insert play history: %w", err)
 	}
@@ -48,12 +54,13 @@ func RecordPlay(songID int) error {
 }
 
 // scanPlayHistoryRow scans a row that begins with the play history columns
-// (ph.id, ph.played_at, ph.play_duration) followed by the standard
-// songSelectColumns.
+// (ph.id, ph.played_at, ph.play_duration, scrobble status) followed by the
+// standard songSelectColumns.
 func scanPlayHistoryRow(rows interface{ Scan(...any) error }) (PlayHistoryEntry, error) {
 	var entry PlayHistoryEntry
 	var playedAt time.Time
 	var playDuration sql.NullInt64
+	var scrobbleStatus sql.NullString
 
 	// Song fields
 	var song Song
@@ -66,7 +73,7 @@ func scanPlayHistoryRow(rows interface{ Scan(...any) error }) (PlayHistoryEntry,
 	var bpmSource sql.NullString
 
 	err := rows.Scan(
-		&entry.ID, &playedAt, &playDuration,
+		&entry.ID, &playedAt, &playDuration, &scrobbleStatus,
 		// songSelectColumns:
 		&song.ID, &song.Path, &song.Title, &song.AlbumID,
 		&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
@@ -83,6 +90,9 @@ func scanPlayHistoryRow(rows interface{ Scan(...any) error }) (PlayHistoryEntry,
 	if playDuration.Valid {
 		v := int(playDuration.Int64)
 		entry.PlayDuration = &v
+	}
+	if scrobbleStatus.Valid {
+		entry.ScrobbleStatus = &scrobbleStatus.String
 	}
 
 	if genre.Valid {
@@ -114,11 +124,14 @@ func scanPlayHistoryRow(rows interface{ Scan(...any) error }) (PlayHistoryEntry,
 // GetRecentSongs returns the most recently played songs (up to limit).
 func GetRecentSongs(limit int) ([]PlayHistoryEntry, error) {
 	query := `
-		SELECT ph.id, ph.played_at, ph.play_duration,
+		SELECT ph.id, ph.played_at, ph.play_duration, sq.status,
 		       ` + songSelectColumns + `
 		FROM play_history ph
 		INNER JOIN songs s ON ph.song_id = s.id
 		INNER JOIN albums al ON s.album_id = al.id
+		LEFT JOIN scrobble_queue sq
+		       ON sq.song_id = ph.song_id
+		      AND sq.played_at = CAST(strftime('%s', ph.played_at) AS INTEGER)
 		ORDER BY ph.played_at DESC
 		LIMIT ?
 	`
@@ -232,11 +245,14 @@ func GetRecentAlbums(limit int) ([]RecentAlbum, error) {
 // GetPlayHistory returns a paginated list of all play history entries, newest first.
 func GetPlayHistory(limit, offset int) ([]PlayHistoryEntry, error) {
 	query := `
-		SELECT ph.id, ph.played_at, ph.play_duration,
+		SELECT ph.id, ph.played_at, ph.play_duration, sq.status,
 		       ` + songSelectColumns + `
 		FROM play_history ph
 		INNER JOIN songs s ON ph.song_id = s.id
 		INNER JOIN albums al ON s.album_id = al.id
+		LEFT JOIN scrobble_queue sq
+		       ON sq.song_id = ph.song_id
+		      AND sq.played_at = CAST(strftime('%s', ph.played_at) AS INTEGER)
 		ORDER BY ph.played_at DESC
 		LIMIT ? OFFSET ?
 	`

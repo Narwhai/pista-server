@@ -3,10 +3,30 @@ package api
 import (
 	"net/http"
 
+	"web-music-player/internal/lastfm"
 	"web-music-player/internal/models"
 
 	"github.com/gin-gonic/gin"
 )
+
+// sensitiveSettingKeys are masked in settings GET responses so deployed
+// instances don't expose credentials to anyone who can reach the API.
+// Writes are unaffected. The masked form is "••••" + last 4 characters.
+var sensitiveSettingKeys = map[string]bool{
+	lastfm.SettingKeyAPISecret:  true,
+	lastfm.SettingKeySessionKey: true,
+}
+
+func maskSettingValue(key, value string) string {
+	if !sensitiveSettingKeys[key] || value == "" {
+		return value
+	}
+	const mask = "••••"
+	if len(value) <= 4 {
+		return mask
+	}
+	return mask + value[len(value)-4:]
+}
 
 // GET /api/settings — returns all settings as a key→value map
 func getSettings(c *gin.Context) {
@@ -14,6 +34,9 @@ func getSettings(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
+	}
+	for key, value := range m {
+		m[key] = maskSettingValue(key, value)
 	}
 	c.JSON(http.StatusOK, m)
 }
@@ -32,7 +55,7 @@ func getSetting(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"key": s.Key, "value": s.Value})
+	c.JSON(http.StatusOK, gin.H{"key": s.Key, "value": maskSettingValue(s.Key, s.Value)})
 }
 
 type putSettingRequest struct {

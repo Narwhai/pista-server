@@ -219,6 +219,26 @@ func scanSongRow(scanner interface{ Scan(...any) error }) (Song, error) {
 	return song, nil
 }
 
+// GetSongByID retrieves a single song with all its relations.
+// Returns nil without error when the song does not exist.
+func GetSongByID(id int) (*Song, error) {
+	query := `
+		SELECT ` + songSelectColumns + `
+		FROM songs s
+		INNER JOIN albums al ON s.album_id = al.id
+		WHERE s.id = ?
+	`
+	song, err := scanSongRow(DB.QueryRow(query, id))
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	populateSongRelations(&song)
+	return &song, nil
+}
+
 // populateSongRelations loads all junction-table relations for a song.
 func populateSongRelations(song *Song) {
 	song.PrimaryArtists, _ = GetArtistsBySongID(song.ID, true)

@@ -29,6 +29,12 @@ func setupTestDB(t *testing.T) func() {
 		t.Fatalf("failed to create schema: %v", err)
 	}
 
+	// Mirror main.go: incremental migrations add columns (e.g. play_count)
+	// that songSelectColumns depends on.
+	if err := MigrateSchema(DB); err != nil {
+		t.Fatalf("failed to migrate schema: %v", err)
+	}
+
 	return func() {
 		DB.Close()
 		os.Remove(dbPath)

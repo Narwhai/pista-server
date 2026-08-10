@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 
 	"web-music-player/internal/analyzer"
 	"web-music-player/internal/api"
+	"web-music-player/internal/lastfm"
 	"web-music-player/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -42,6 +44,11 @@ func main() {
 	})
 
 	api.RegisterRoutes(r)
+
+	// Background Last.fm scrobble queue worker
+	workerCtx, stopWorker := context.WithCancel(context.Background())
+	defer stopWorker()
+	lastfm.NewWorker().Start(workerCtx)
 
 	// Serve frontend static files (later)
 	// r.Static("/", "./frontend/dist/frontend/browser")
