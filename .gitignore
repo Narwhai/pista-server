@@ -4,3 +4,4 @@
 server
 main
 server.log
+internal/artwork/data/artwork_cache/

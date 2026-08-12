@@ -709,7 +709,7 @@ func GetArtistCredits(artistName string) ([]CreditEntry, error) {
 		err := rows.Scan(&song.ID, &song.Path, &song.Title, &song.AlbumID,
 			&song.TrackNumber, &song.Duration, &song.DiscNumber, &song.TotalDiscs,
 			&originalDate, &recordLabel, &releaseType, &releaseCountry,
-			&bpm, &bpmSource,
+			&bpm, &bpmSource, &song.PlayCount,
 			&song.CreatedAt,
 			&song.Album, &song.Year, &genre,
 			&roleFeatured, &roleProducer, &roleEngineer, &roleComposer, &roleLyricist)
