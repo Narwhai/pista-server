@@ -10,7 +10,7 @@ var DB *sql.DB
 
 func InitDB() error {
 	var err error
-	DB, err = sql.Open("sqlite3", "data/music.db?_journal_mode=WAL&_busy_timeout=5000")
+	DB, err = sql.Open("sqlite3", "data/music.db?_journal_mode=WAL&_busy_timeout=5000&_foreign_keys=on")
 	if err != nil {
 		return err
 	}
@@ -242,6 +242,105 @@ func createJunctionTableSchema() error {
 	);
 	CREATE INDEX IF NOT EXISTS idx_play_history_song_id ON play_history(song_id);
 	CREATE INDEX IF NOT EXISTS idx_play_history_played_at ON play_history(played_at);
+
+	-- Listening queues are session-oriented and deliberately separate from
+	-- playlists: a queue entry has its own stable identity so duplicate songs
+	-- can occur in the same remaining queue.
+	CREATE TABLE IF NOT EXISTS queues (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		kind TEXT NOT NULL CHECK(kind IN ('draft', 'saved')),
+		name TEXT,
+		is_main INTEGER NOT NULL DEFAULT 0 CHECK(is_main IN (0, 1)),
+		source_kind TEXT,
+		source_id INTEGER,
+		source_display TEXT,
+		content_revision INTEGER NOT NULL DEFAULT 0 CHECK(content_revision >= 0),
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		last_activity_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		saved_at DATETIME,
+		CHECK(
+			(kind = 'draft' AND name IS NULL AND is_main = 0 AND saved_at IS NULL)
+			OR
+			(kind = 'saved' AND name IS NOT NULL AND length(trim(name)) > 0 AND saved_at IS NOT NULL)
+		)
+	);
+	CREATE INDEX IF NOT EXISTS idx_queues_kind_activity ON queues(kind, last_activity_at DESC);
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_queues_one_main
+		ON queues(is_main)
+		WHERE kind = 'saved' AND is_main = 1;
+
+	CREATE TABLE IF NOT EXISTS queue_entries (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		queue_id INTEGER NOT NULL,
+		song_id INTEGER NOT NULL,
+		state TEXT NOT NULL CHECK(state IN ('queued', 'history')),
+		queue_position INTEGER,
+		history_sequence INTEGER,
+		added_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		moved_to_history_at DATETIME,
+		CHECK(
+			(state = 'queued' AND queue_position IS NOT NULL AND queue_position >= 0
+				AND history_sequence IS NULL AND moved_to_history_at IS NULL)
+			OR
+			(state = 'history' AND queue_position IS NULL AND history_sequence IS NOT NULL
+				AND history_sequence >= 0 AND moved_to_history_at IS NOT NULL)
+		),
+		FOREIGN KEY (queue_id) REFERENCES queues(id) ON DELETE CASCADE,
+		FOREIGN KEY (song_id) REFERENCES songs(id) ON DELETE CASCADE
+	);
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_entries_queued_position
+		ON queue_entries(queue_id, queue_position)
+		WHERE state = 'queued';
+	CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_entries_history_sequence
+		ON queue_entries(queue_id, history_sequence)
+		WHERE state = 'history';
+	CREATE INDEX IF NOT EXISTS idx_queue_entries_active_read
+		ON queue_entries(queue_id, state, queue_position);
+	CREATE INDEX IF NOT EXISTS idx_queue_entries_song_id ON queue_entries(song_id);
+
+	CREATE TABLE IF NOT EXISTS queue_playback_state (
+		queue_id INTEGER PRIMARY KEY,
+		resume_position_ms INTEGER NOT NULL DEFAULT 0 CHECK(resume_position_ms >= 0),
+		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+		FOREIGN KEY (queue_id) REFERENCES queues(id) ON DELETE CASCADE
+	);
+
+	-- The singleton keeps queue selection relational rather than storing it in
+	-- the generic settings table. last_expired_* lets the client explain a
+	-- cleanup-driven loss of the active draft without retaining the draft itself.
+	CREATE TABLE IF NOT EXISTS queue_app_state (
+		id INTEGER PRIMARY KEY CHECK(id = 1),
+		active_queue_id INTEGER,
+		last_expired_queue_id INTEGER,
+		last_expired_at DATETIME,
+		FOREIGN KEY (active_queue_id) REFERENCES queues(id) ON DELETE SET NULL
+	);
+	INSERT OR IGNORE INTO queue_app_state (id, active_queue_id) VALUES (1, NULL);
+
+	-- A song can disappear during a library scan. Cascading queue-entry deletes
+	-- must leave contiguous remaining positions and an accurate resume state.
+	CREATE TRIGGER IF NOT EXISTS queue_entries_repair_after_delete
+	AFTER DELETE ON queue_entries
+	WHEN OLD.state = 'queued'
+	BEGIN
+		UPDATE queue_entries
+		SET queue_position = queue_position + 1000000
+		WHERE queue_id = OLD.queue_id AND state = 'queued'
+			AND queue_position > OLD.queue_position;
+		UPDATE queue_entries
+		SET queue_position = queue_position - 1000001
+		WHERE queue_id = OLD.queue_id AND state = 'queued'
+			AND queue_position > OLD.queue_position;
+		UPDATE queue_playback_state
+		SET resume_position_ms = 0, updated_at = CURRENT_TIMESTAMP
+		WHERE queue_id = OLD.queue_id AND OLD.queue_position = 0;
+		UPDATE queues
+		SET content_revision = content_revision + 1,
+			updated_at = CURRENT_TIMESTAMP,
+			last_activity_at = CURRENT_TIMESTAMP
+		WHERE id = OLD.queue_id;
+	END;
 
 	-- Scrobble queue table (pending Last.fm scrobbles with payload snapshots;
 	-- played_at and next_retry_at are unix seconds)

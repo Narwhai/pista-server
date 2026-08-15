@@ -84,6 +84,23 @@ func RegisterRoutes(r *gin.Engine) {
 		api.PATCH("/playlists/:id/reorder", reorderPlaylist)
 		api.POST("/playlists/:id/undo", undoPlaylist)
 
+		// Listening queue endpoints
+		api.GET("/queues", getQueues)
+		api.GET("/queues/active", getActiveQueue)
+		api.POST("/queues", createQueue)
+		api.POST("/queues/drafts", createDraftQueue)
+		api.GET("/queues/:id", getQueueByID)
+		api.POST("/queues/:id/activate", activateQueue)
+		api.PATCH("/queues/:id", updateQueue)
+		api.POST("/queues/:id/save", saveDraftQueue)
+		api.DELETE("/queues/:id", deleteQueue)
+		api.POST("/queues/:id/items", addQueueItems)
+		api.DELETE("/queues/:id/items/:entry_id", removeQueueItem)
+		api.PATCH("/queues/:id/reorder", reorderQueue)
+		api.POST("/queues/:id/advance", advanceQueue)
+		api.POST("/queues/:id/previous", previousQueue)
+		api.PATCH("/queues/:id/playback-state", updateQueuePlaybackState)
+
 		// Filesystem browsing
 		api.GET("/browse", browseDirectories)
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"os"
+	"time"
 
 	"web-music-player/internal/analyzer"
 	"web-music-player/internal/api"
@@ -29,6 +30,10 @@ func main() {
 		log.Fatal("Failed to run models migration:", err)
 	}
 
+	if _, err := models.CleanupExpiredDraftQueues(); err != nil {
+		log.Fatal("Failed to clean up expired draft queues:", err)
+	}
+
 	r := gin.Default()
 
 	// CORS middleware
@@ -49,6 +54,11 @@ func main() {
 	workerCtx, stopWorker := context.WithCancel(context.Background())
 	defer stopWorker()
 	lastfm.NewWorker().Start(workerCtx)
+	if err := models.StartDraftQueueCleanup(workerCtx, 24*time.Hour, func(err error) {
+		log.Printf("Draft queue cleanup failed: %v", err)
+	}); err != nil {
+		log.Fatal("Failed to start draft queue cleanup:", err)
+	}
 
 	// Serve frontend static files (later)
 	// r.Static("/", "./frontend/dist/frontend/browser")
