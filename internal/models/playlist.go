@@ -10,7 +10,7 @@ type PlaylistSummary struct {
 	ID             int       `json:"id"`
 	Name           string    `json:"name"`
 	ItemCount      int       `json:"item_count"`
-	Duration       int       `json:"duration"`
+	Duration       *int      `json:"duration"`
 	CoverAlbumIDs  []int     `json:"cover_album_ids"`
 	HasCustomCover bool      `json:"has_custom_cover"`
 	CreatedAt      time.Time `json:"created_at"`
@@ -27,7 +27,7 @@ type Playlist struct {
 	Name           string         `json:"name"`
 	Items          []PlaylistItem `json:"items"`
 	ItemCount      int            `json:"item_count"`
-	Duration       int            `json:"duration"`
+	Duration       *int           `json:"duration"`
 	HasCustomCover bool           `json:"has_custom_cover"`
 	CreatedAt      time.Time      `json:"created_at"`
 	UpdatedAt      time.Time      `json:"updated_at"`
@@ -37,7 +37,7 @@ func GetPlaylists() ([]PlaylistSummary, error) {
 	query := `
         SELECT p.id, p.name, p.created_at, p.updated_at,
                COUNT(pi.song_id) as item_count,
-               COALESCE(SUM(s.duration), 0) as total_duration,
+               ` + totalSongDurationSQL + ` as total_duration,
                pc.path
         FROM playlists p
         LEFT JOIN playlist_items pi ON p.id = pi.playlist_id
@@ -73,7 +73,7 @@ func SearchPlaylists(searchQuery string) ([]PlaylistSummary, error) {
 	query := `
         SELECT DISTINCT p.id, p.name, p.created_at, p.updated_at,
                (SELECT COUNT(*) FROM playlist_items pi2 WHERE pi2.playlist_id = p.id) as item_count,
-               (SELECT COALESCE(SUM(s2.duration), 0) FROM playlist_items pi2 JOIN songs s2 ON pi2.song_id = s2.id WHERE pi2.playlist_id = p.id) as total_duration,
+               (SELECT ` + totalSongDurationSQL + ` FROM playlist_items pi2 JOIN songs s ON pi2.song_id = s.id WHERE pi2.playlist_id = p.id) as total_duration,
                pc.path
         FROM playlists p
         LEFT JOIN playlist_items pi ON p.id = pi.playlist_id
@@ -115,7 +115,7 @@ func GetPlaylistByID(id int) (*Playlist, error) {
 	err := DB.QueryRow(`
         SELECT p.id, p.name, p.created_at, p.updated_at,
                COUNT(pi.song_id) as item_count,
-               COALESCE(SUM(s.duration), 0) as total_duration,
+               `+totalSongDurationSQL+` as total_duration,
                pc.path
         FROM playlists p
         LEFT JOIN playlist_items pi ON p.id = pi.playlist_id
@@ -341,7 +341,7 @@ func UndoPlaylist(playlistID int) error {
 func getPlaylistItems(playlistID int) ([]PlaylistItem, error) {
 	query := `
         SELECT s.id, s.path, s.title, s.album_id, s.track_number,
-               s.duration, s.disc_number, s.total_discs, s.original_date,
+               CASE WHEN s.duration > 0 THEN s.duration END, s.disc_number, s.total_discs, s.original_date,
                s.record_label, s.release_type, s.release_country,
                s.bpm, s.bpm_source,
                s.created_at,

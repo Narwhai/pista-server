@@ -1,11 +1,11 @@
 package scanner
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -13,19 +13,19 @@ import (
 	"time"
 
 	"web-music-player/internal/analyzer"
+	"web-music-player/internal/media"
 	"web-music-player/internal/models"
 
 	"github.com/dhowden/tag"
-	"github.com/hajimehoshi/go-mp3"
 )
 
 // ScanMode determines how the scanner processes files
 type ScanMode string
 
 const (
-	ScanModeQuick  ScanMode = "quick"  // Only add new files, skip existing
-	ScanModeFull   ScanMode = "full"   // Re-process all files, update all metadata
-	ScanModeAlbum  ScanMode = "album"  // Rescan a single album
+	ScanModeQuick ScanMode = "quick" // Only add new files, skip existing
+	ScanModeFull  ScanMode = "full"  // Re-process all files, update all metadata
+	ScanModeAlbum ScanMode = "album" // Rescan a single album
 )
 
 // ScanOptions configures the scan behavior
@@ -254,7 +254,13 @@ func processFile(path string, updateExisting bool) {
 	}
 
 	track, _ := m.Track()
-	duration := getDuration(path)
+	var duration *int
+	seconds, durationErr := media.ReadDuration(context.Background(), path)
+	if durationErr != nil {
+		log.Printf("Unknown duration for %s (retaining track): %v", path, durationErr)
+	} else {
+		duration = &seconds
+	}
 	bpmFromTag := analyzer.ExtractBPMFromTags(m)
 
 	// Normalize language: split on ";", trim whitespace, ignore empty, deduplicate
@@ -405,8 +411,8 @@ func processFile(path string, updateExisting bool) {
 		primaryArtistIDs = albumArtistIDs
 	}
 
-	log.Printf("Scanned: %s by %s - Duration: %d seconds (Primary: %d, Featured: %d)",
-		title, albumArtist, duration, len(primaryArtistIDs), len(featuredArtistIDs))
+	log.Printf("Scanned: %s by %s (Primary: %d, Featured: %d)",
+		title, albumArtist, len(primaryArtistIDs), len(featuredArtistIDs))
 
 	// Insert primary artists
 	if err := insertSongArtists(songID, primaryArtistIDs, true); err != nil {
@@ -421,7 +427,7 @@ func processFile(path string, updateExisting bool) {
 
 // processSongInTransaction handles song INSERT/UPDATE within a transaction
 // Returns the song ID (either existing or newly created)
-func processSongInTransaction(tx *sql.Tx, path, title string, albumID, track, duration, discNum, totalDiscs int, originalDate, label, releaseType, releaseCountry string, songExists bool) (int, error) {
+func processSongInTransaction(tx *sql.Tx, path, title string, albumID, track int, duration *int, discNum, totalDiscs int, originalDate, label, releaseType, releaseCountry string, songExists bool) (int, error) {
 	now := time.Now()
 	var err error
 
@@ -504,19 +510,6 @@ func insertSongArtists(songID int, artistIDs []int, isPrimary bool) error {
 	return nil
 }
 
-func getDuration(path string) int {
-	ext := strings.ToLower(filepath.Ext(path))
-
-	switch ext {
-	case ".mp3":
-		return getMP3Duration(path)
-	case ".flac":
-		return getFLACDuration(path)
-	default:
-		return 0
-	}
-}
-
 // parseLanguages splits on ";", trims whitespace, removes empty entries,
 // and deduplicates (case-insensitive), returning a slice of unique languages.
 func parseLanguages(raw string) []string {
@@ -587,50 +580,4 @@ func deriveYearFromOriginalDate(originalDate string) int {
 	}
 
 	return 0
-}
-
-func getMP3Duration(path string) int {
-	f, err := os.Open(path)
-	if err != nil {
-		return 0
-	}
-	defer f.Close()
-
-	d, err := mp3.NewDecoder(f)
-	if err != nil {
-		return 0
-	}
-
-	length := d.Length()
-	sampleRate := d.SampleRate()
-	if sampleRate == 0 {
-		return 0
-	}
-
-	samples := length / 4
-	duration := int(samples / int64(sampleRate))
-
-	return duration
-}
-
-func getFLACDuration(path string) int {
-	return getFFProbeDuration(path)
-}
-
-func getFFProbeDuration(path string) int {
-	cmd := exec.Command("ffprobe", "-v", "error", "-show_entries",
-		"format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path)
-
-	output, err := cmd.Output()
-	if err != nil {
-		return 0
-	}
-
-	durationStr := strings.TrimSpace(string(output))
-	duration, err := strconv.ParseFloat(durationStr, 64)
-	if err != nil {
-		return 0
-	}
-
-	return int(duration)
 }

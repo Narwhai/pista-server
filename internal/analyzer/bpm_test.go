@@ -180,17 +180,17 @@ func TestNormalizeBPMRange(t *testing.T) {
 		input    float64
 		expected float64
 	}{
-		{120, 120},   // already in range
-		{90, 90},     // already in range
-		{60, 60},     // boundary
-		{200, 200},   // boundary
-		{30, 60},     // doubled: 30→60 (now in range)
-		{45, 90},     // doubled: 45→90
-		{50, 100},    // doubled: 50→100
-		{240, 120},   // halved: 240→120
-		{300, 150},   // halved: 300→150
-		{400, 200},   // halved: 400→200 (now in range)
-		{0, 0},       // zero stays zero
+		{120, 120}, // already in range
+		{90, 90},   // already in range
+		{60, 60},   // boundary
+		{200, 200}, // boundary
+		{30, 60},   // doubled: 30→60 (now in range)
+		{45, 90},   // doubled: 45→90
+		{50, 100},  // doubled: 50→100
+		{240, 120}, // halved: 240→120
+		{300, 150}, // halved: 300→150
+		{400, 200}, // halved: 400→200 (now in range)
+		{0, 0},     // zero stays zero
 	}
 
 	for _, tt := range tests {
@@ -213,6 +213,9 @@ func TestResolveAubioCommandPrefersEnvOverride(t *testing.T) {
 	t.Setenv(aubioBinEnv, "/tmp/custom-aubiotrack")
 	original := lookPath
 	lookPath = func(file string) (string, error) {
+		if file == "/tmp/custom-aubiotrack" {
+			return file, nil
+		}
 		return "", os.ErrNotExist
 	}
 	defer func() { lookPath = original }()

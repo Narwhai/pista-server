@@ -165,11 +165,15 @@ func GetRecentAlbums(limit int) ([]RecentAlbum, error) {
 		SELECT al.id, al.name, al.year,
 		       al.genre, al.record_label, al.release_type, al.original_date, al.total_discs,
 		       COUNT(DISTINCT s.id)        AS track_count,
-		       COALESCE(SUM(s.duration), 0) AS total_duration,
-		       MAX(ph.played_at)            AS last_played
-		FROM play_history ph
-		INNER JOIN songs   ps ON ph.song_id   = ps.id
-		INNER JOIN albums  al ON ps.album_id  = al.id
+		       ` + totalSongDurationSQL + ` AS total_duration,
+		       recent.last_played
+		FROM albums al
+		INNER JOIN (
+			SELECT ps.album_id, MAX(ph.played_at) AS last_played
+			FROM play_history ph
+			INNER JOIN songs ps ON ph.song_id = ps.id
+			GROUP BY ps.album_id
+		) recent ON recent.album_id = al.id
 		LEFT  JOIN songs   s  ON al.id        = s.album_id
 		GROUP BY al.id
 		ORDER BY last_played DESC

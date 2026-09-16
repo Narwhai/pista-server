@@ -32,13 +32,13 @@ type QueueEntry struct {
 // Enqueue validates a song against Last.fm's scrobble rules and stores a
 // pending scrobble. Duplicates (same song, same playback start) are ignored.
 func Enqueue(song models.Song, playedAt time.Time) error {
-	if song.Duration <= MinScrobbleDurationSeconds {
-		return fmt.Errorf("song %d is %ds long; last.fm requires tracks longer than %ds",
-			song.ID, song.Duration, MinScrobbleDurationSeconds)
-	}
 	payload, err := PayloadForSong(song)
 	if err != nil {
 		return err
+	}
+	if payload.Duration <= MinScrobbleDurationSeconds {
+		return fmt.Errorf("song %d is %ds long; last.fm requires tracks longer than %ds",
+			song.ID, payload.Duration, MinScrobbleDurationSeconds)
 	}
 
 	_, err = models.DB.Exec(`

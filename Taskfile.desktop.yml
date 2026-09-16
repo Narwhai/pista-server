@@ -1,0 +1,21 @@
+version: '3'
+
+tasks:
+  build:
+    desc: Build the isolated media spike from locked Angular dependencies and embedded assets
+    dir: '{{.TASKFILE_DIR}}'
+    vars:
+      NPM_PACKAGE:
+        sh: node -p "require('../frontend/package.json').packageManager"
+    cmds:
+      - node ../frontend/scripts/check-desktop-node.mjs
+      - npm exec --yes --package={{.NPM_PACKAGE}} -- npm --prefix ../frontend ci
+      - npm exec --yes --package={{.NPM_PACKAGE}} -- npm --prefix ../frontend run build -- --configuration production,media-spike
+      - node ../frontend/scripts/stage-media-spike.mjs
+      - go build -trimpath -tags desktop,production -o bin/ ./cmd/media-spike
+
+  doctor:
+    desc: Inspect native tools using the Wails CLI pinned in go.mod
+    dir: '{{.TASKFILE_DIR}}'
+    cmds:
+      - go tool wails3 doctor

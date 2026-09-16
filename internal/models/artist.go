@@ -20,7 +20,7 @@ type Artist struct {
 	SortName   string `json:"sort_name,omitempty"`
 	AlbumCount int    `json:"album_count,omitempty"`
 	SongCount  int    `json:"song_count,omitempty"`
-	Duration   int    `json:"duration,omitempty"` // Total duration of all songs in seconds
+	Duration   *int   `json:"duration"` // Total seconds, nil when unknown or not loaded
 }
 
 // ArtistSummary represents artist metadata without detailed information
@@ -42,7 +42,7 @@ type ArtistWithAlbums struct {
 	FeaturedSongCount int            `json:"featured_song_count,omitempty"`
 	ProducerSongCount int            `json:"producer_song_count,omitempty"`
 	EngineerSongCount int            `json:"engineer_song_count,omitempty"`
-	Duration          int            `json:"duration"`
+	Duration          *int           `json:"duration"`
 	Albums            []AlbumSummary `json:"albums"`
 }
 
@@ -153,11 +153,10 @@ func GetArtistByID(artistID int) (*ArtistWithAlbums, error) {
 			 WHERE artist_id = a.id) as producer_song_count,
 			(SELECT COUNT(DISTINCT song_id) FROM song_engineers 
 			 WHERE artist_id = a.id) as engineer_song_count,
-			COALESCE(SUM(DISTINCT s.duration), 0) as total_duration
+			(SELECT ` + totalSongDurationSQL + ` FROM songs s
+			 WHERE EXISTS (SELECT 1 FROM song_artists sa WHERE sa.song_id = s.id AND sa.artist_id = a.id)) as total_duration
 		FROM artists a
 		LEFT JOIN album_artists aa ON a.id = aa.artist_id
-		LEFT JOIN song_artists sa ON a.id = sa.artist_id
-		LEFT JOIN songs s ON sa.song_id = s.id
 		WHERE a.id = ?
 		GROUP BY a.id, a.name, a.sort_name
 	`
@@ -214,11 +213,10 @@ func GetArtistByName(artistName string) (*ArtistWithAlbums, error) {
 			 WHERE artist_id = a.id) as producer_song_count,
 			(SELECT COUNT(DISTINCT song_id) FROM song_engineers 
 			 WHERE artist_id = a.id) as engineer_song_count,
-			COALESCE(SUM(DISTINCT s.duration), 0) as total_duration
+			(SELECT ` + totalSongDurationSQL + ` FROM songs s
+			 WHERE EXISTS (SELECT 1 FROM song_artists sa WHERE sa.song_id = s.id AND sa.artist_id = a.id)) as total_duration
 		FROM artists a
 		LEFT JOIN album_artists aa ON a.id = aa.artist_id
-		LEFT JOIN song_artists sa ON a.id = sa.artist_id
-		LEFT JOIN songs s ON sa.song_id = s.id
 		WHERE a.name = ?
 		GROUP BY a.id, a.name, a.sort_name
 	`

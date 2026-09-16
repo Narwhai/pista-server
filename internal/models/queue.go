@@ -49,7 +49,7 @@ type QueueSummary struct {
 	SourceID        *int       `json:"source_id"`
 	SourceDisplay   *string    `json:"source_display"`
 	ItemCount       int        `json:"item_count"`
-	Duration        int        `json:"duration"`
+	Duration        *int       `json:"duration"`
 	HistoryCount    int        `json:"history_count"`
 	ContentRevision int64      `json:"content_revision"`
 	CreatedAt       time.Time  `json:"created_at"`
@@ -162,7 +162,7 @@ func GetQueues(includeDrafts bool) ([]QueueSummary, error) {
 			q.source_display, q.content_revision, q.created_at, q.updated_at,
 			q.last_activity_at, q.saved_at,
 			COALESCE(SUM(CASE WHEN qe.state = 'queued' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN qe.state = 'queued' THEN s.duration ELSE 0 END), 0),
+			` + queuedDurationSQL + `,
 			COALESCE(SUM(CASE WHEN qe.state = 'history' THEN 1 ELSE 0 END), 0),
 			CASE WHEN app.active_queue_id = q.id THEN 1 ELSE 0 END
 		FROM queues q
@@ -890,9 +890,9 @@ func UpdateQueuePlaybackState(input PlaybackStateInput) (*Queue, error) {
 		return nil, err
 	}
 	var currentEntryID int
-	var durationSeconds int
+	var durationSeconds *int
 	err = tx.QueryRow(`
-		SELECT qe.id, s.duration
+		SELECT qe.id, CASE WHEN s.duration > 0 THEN s.duration END
 		FROM queue_entries qe
 		INNER JOIN songs s ON s.id = qe.song_id
 		WHERE qe.queue_id = ? AND qe.state = 'queued' AND qe.queue_position = 0
@@ -906,7 +906,9 @@ func UpdateQueuePlaybackState(input PlaybackStateInput) (*Queue, error) {
 	if currentEntryID != input.ExpectedEntryID {
 		return nil, newQueueError(QueueErrorConflict, "the expected queue head is no longer current")
 	}
-	if input.ResumePositionMS > durationSeconds*1000 {
+	// Compare whole seconds and the remainder to avoid overflowing duration*1000.
+	if durationSeconds != nil && (input.ResumePositionMS/1000 > *durationSeconds ||
+		(input.ResumePositionMS/1000 == *durationSeconds && input.ResumePositionMS%1000 != 0)) {
 		return nil, newQueueError(QueueErrorInvalid, "resume position exceeds the current track duration")
 	}
 	if _, err := tx.Exec(`
@@ -935,7 +937,7 @@ func getQueueSummaryByID(queueID int) (QueueSummary, error) {
 			q.source_display, q.content_revision, q.created_at, q.updated_at,
 			q.last_activity_at, q.saved_at,
 			COALESCE(SUM(CASE WHEN qe.state = 'queued' THEN 1 ELSE 0 END), 0),
-			COALESCE(SUM(CASE WHEN qe.state = 'queued' THEN s.duration ELSE 0 END), 0),
+			`+queuedDurationSQL+`,
 			COALESCE(SUM(CASE WHEN qe.state = 'history' THEN 1 ELSE 0 END), 0),
 			CASE WHEN app.active_queue_id = q.id THEN 1 ELSE 0 END
 		FROM queues q
@@ -1042,7 +1044,7 @@ func getQueuedEntries(queueID int) ([]QueueEntry, error) {
 	rows, err := DB.Query(`
 		SELECT qe.id, qe.queue_position,
 			s.id, s.path, s.title, s.album_id, s.track_number,
-			s.duration, s.disc_number, s.total_discs, s.original_date,
+			CASE WHEN s.duration > 0 THEN s.duration END, s.disc_number, s.total_discs, s.original_date,
 			s.record_label, s.release_type, s.release_country,
 			s.bpm, s.bpm_source, s.play_count,
 			s.created_at, al.name, al.year, al.genre

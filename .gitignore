@@ -5,3 +5,6 @@ server
 main
 server.log
 internal/artwork/data/artwork_cache/
+/bin/
+/cmd/media-spike/assets/*
+!/cmd/media-spike/assets/README.md

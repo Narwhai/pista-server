@@ -71,13 +71,14 @@ func setupTestDB(t *testing.T) {
 }
 
 func testSong() models.Song {
+	duration := 200
 	return models.Song{
 		ID:          1,
 		Title:       "Mercy",
 		AlbumID:     10,
 		Album:       "Mercy",
 		TrackNumber: 3,
-		Duration:    200,
+		Duration:    &duration,
 		PrimaryArtists: []models.Artist{
 			{Name: "Armand Hammer"},
 			{Name: "The Alchemist"},
@@ -236,7 +237,8 @@ func TestPayloadForSongRequiresPrimaryArtist(t *testing.T) {
 func TestEnqueueRejectsShortTracks(t *testing.T) {
 	setupTestDB(t)
 	song := testSong()
-	song.Duration = MinScrobbleDurationSeconds
+	duration := MinScrobbleDurationSeconds
+	song.Duration = &duration
 
 	if err := Enqueue(song, time.Now()); err == nil {
 		t.Fatal("expected error for track not longer than 30s")
@@ -458,5 +460,23 @@ func TestScrobbleStatusFor(t *testing.T) {
 	}
 	if status != nil {
 		t.Errorf("status = %q, want nil for unknown play", *status)
+	}
+}
+
+func TestUnknownDurationRefusesLastfmSubmission(t *testing.T) {
+	setupTestDB(t)
+	zero, negative := 0, -1
+	for _, duration := range []*int{nil, &zero, &negative} {
+		song := testSong()
+		song.Duration = duration
+		if _, err := PayloadForSong(song); err == nil || !strings.Contains(err.Error(), "unknown duration") {
+			t.Fatalf("payload error = %v, want explicit unknown duration refusal", err)
+		}
+		if err := Enqueue(song, time.Now()); err == nil || !strings.Contains(err.Error(), "unknown duration") {
+			t.Fatalf("enqueue error = %v, want explicit unknown duration refusal", err)
+		}
+	}
+	if n := queueCount(t, ""); n != 0 {
+		t.Fatalf("unknown tracks queued %d scrobbles", n)
 	}
 }

@@ -34,6 +34,9 @@ type SongBPMUpdateRequest struct {
 func RegisterRoutes(r *gin.Engine) {
 	api := r.Group("/api")
 	{
+		// Optional user-installed media tools
+		api.GET("/media/capabilities", getMediaCapabilities)
+
 		// Song endpoints
 		api.GET("/songs", getSongs)
 		api.PATCH("/songs/:id/bpm", updateSongBPM)
@@ -199,7 +202,7 @@ func analyzeSongBPM(c *gin.Context) {
 		return
 	}
 
-	bpm, err := detectSongBPM(path)
+	bpm, err := detectSongBPM(c.Request.Context(), path)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -793,7 +796,7 @@ func runPostScanBPMAnalysis() {
 // bpmProgress is the global progress tracker for background BPM analysis.
 var bpmProgress = &analyzer.AnalysisProgress{}
 var aubioAvailable = analyzer.IsAubioAvailable
-var detectSongBPM = analyzer.DetectBPMWithAubio
+var detectSongBPM = analyzer.DetectBPMWithAubioContext
 
 func searchSongsByBPMRange(c *gin.Context) {
 	minStr := c.Query("min")

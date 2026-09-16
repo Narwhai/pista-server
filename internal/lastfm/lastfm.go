@@ -192,10 +192,13 @@ func (g gobbleScrobbler) ScrobbleBatch(payloads []TrackPayload) ([]ScrobbleOutco
 }
 
 // PayloadForSong builds the Last.fm payload for a song. It returns an error
-// when the song lacks metadata that Last.fm requires (title, primary artist).
+// when the song lacks a known duration or metadata (title, primary artist).
 // Multiple primary artists are joined with " & " (Last.fm convention, e.g.
 // "Armand Hammer & The Alchemist"); featured artists are omitted.
 func PayloadForSong(song models.Song) (TrackPayload, error) {
+	if song.Duration == nil || *song.Duration <= 0 {
+		return TrackPayload{}, fmt.Errorf("song %d has unknown duration; cannot submit to last.fm", song.ID)
+	}
 	if song.Title == "" {
 		return TrackPayload{}, fmt.Errorf("song %d has no title", song.ID)
 	}
@@ -214,7 +217,7 @@ func PayloadForSong(song models.Song) (TrackPayload, error) {
 		Album:       song.Album,
 		AlbumArtist: joinArtistNames(albumArtists),
 		TrackNumber: song.TrackNumber,
-		Duration:    song.Duration,
+		Duration:    *song.Duration,
 	}, nil
 }
 

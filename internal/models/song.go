@@ -14,7 +14,7 @@ type DbSong struct {
 	Title          string `json:"title"`
 	AlbumID        int    `json:"album_id"`
 	TrackNumber    int    `json:"track_number"`
-	Duration       int    `json:"duration"` // in seconds
+	Duration       *int   `json:"duration"` // positive seconds, nil when unknown
 	DiscNumber     int
 	TotalDiscs     int
 	OriginalDate   string
@@ -38,7 +38,7 @@ type Song struct {
 	Year            int       `json:"year"`
 	Genre           string    `json:"genre"`
 	TrackNumber     int       `json:"track_number"`
-	Duration        int       `json:"duration"` // in seconds
+	Duration        *int      `json:"duration"` // positive seconds, nil when unknown
 	DiscNumber      int       `json:"disc_number,omitempty"`
 	TotalDiscs      int       `json:"total_discs,omitempty"`
 	OriginalDate    string    `json:"original_date,omitempty"`
@@ -60,7 +60,7 @@ type Song struct {
 func GetAllSongs() ([]Song, error) {
 	query := `
 		SELECT s.id, s.path, s.title, s.album_id, s.track_number, 
-			   s.duration, s.disc_number, s.total_discs, s.original_date,
+			   CASE WHEN s.duration > 0 THEN s.duration END, s.disc_number, s.total_discs, s.original_date,
 			   s.record_label, s.release_type, s.release_country,
 			   s.bpm, s.bpm_source, s.play_count,
 			   s.created_at,
@@ -252,7 +252,7 @@ func populateSongRelations(song *Song) {
 
 // songSelectColumns is the standard set of columns selected for song queries.
 const songSelectColumns = `s.id, s.path, s.title, s.album_id, s.track_number,
-			   s.duration, s.disc_number, s.total_discs, s.original_date,
+			   CASE WHEN s.duration > 0 THEN s.duration END, s.disc_number, s.total_discs, s.original_date,
 			   s.record_label, s.release_type, s.release_country,
 			   s.bpm, s.bpm_source, s.play_count,
 			   s.created_at,

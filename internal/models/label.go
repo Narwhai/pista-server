@@ -171,7 +171,7 @@ func GetAlbumsByLabelID(labelID int) ([]AlbumSummary, error) {
 	query := `
 		SELECT DISTINCT al.id, al.name, al.year, al.genre, al.record_label, al.release_type, al.original_date, al.total_discs,
 			   COUNT(DISTINCT s.id) as track_count,
-			   COALESCE(SUM(s.duration), 0) as total_duration
+			   ` + totalSongDurationSQL + ` as total_duration
 		FROM albums al
 		INNER JOIN album_labels abl ON al.id = abl.album_id
 		LEFT JOIN songs s ON al.id = s.album_id
@@ -194,7 +194,7 @@ func GetAlbumsByLabelName(labelName string) ([]AlbumSummary, error) {
 	query := `
 		SELECT DISTINCT al.id, al.name, al.year, al.genre, al.record_label, al.release_type, al.original_date, al.total_discs,
 			   COUNT(DISTINCT s.id) as track_count,
-			   COALESCE(SUM(s.duration), 0) as total_duration
+			   ` + totalSongDurationSQL + ` as total_duration
 		FROM albums al
 		INNER JOIN album_labels abl ON al.id = abl.album_id
 		INNER JOIN labels l ON abl.label_id = l.id

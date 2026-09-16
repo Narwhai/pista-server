@@ -24,7 +24,7 @@ type Album struct {
 	Year         int      `json:"year"`
 	Genre        string   `json:"genre"`
 	TrackCount   int      `json:"track_count"`
-	Duration     int      `json:"duration"` // Total duration in seconds
+	Duration     *int     `json:"duration"` // Total seconds, nil if a track is unknown
 	Songs        []Song   `json:"songs,omitempty"`
 	RecordLabel  string   `json:"record_label,omitempty"` // Kept for backward compatibility
 	ReleaseType  string   `json:"release_type,omitempty"`
@@ -41,7 +41,7 @@ type AlbumSummary struct {
 	Year         int      `json:"year"`
 	Genre        string   `json:"genre"`
 	TrackCount   int      `json:"track_count"`
-	Duration     int      `json:"duration"`
+	Duration     *int     `json:"duration"`
 	RecordLabel  string   `json:"record_label,omitempty"` // Kept for backward compatibility
 	ReleaseType  string   `json:"release_type,omitempty"`
 	OriginalDate string   `json:"original_date,omitempty"`
@@ -173,7 +173,7 @@ func GetAllAlbums() ([]AlbumSummary, error) {
 	query := `
 		SELECT al.id, al.name, al.year, al.genre, al.record_label, al.release_type, al.original_date, al.total_discs,
 			   COUNT(DISTINCT s.id) as track_count,
-			   COALESCE(SUM(s.duration), 0) as total_duration
+			   ` + totalSongDurationSQL + ` as total_duration
 		FROM albums al
 		LEFT JOIN songs s ON al.id = s.album_id
 		GROUP BY al.id
@@ -299,7 +299,7 @@ func GetAlbumByID(albumID int) (*Album, error) {
 	// Get songs
 	songsQuery := `
 		SELECT s.id, s.path, s.title, s.album_id, s.track_number, 
-			   s.duration, s.release_country, s.bpm, s.bpm_source, s.play_count, s.created_at
+			   CASE WHEN s.duration > 0 THEN s.duration END, s.release_country, s.bpm, s.bpm_source, s.play_count, s.created_at
 		FROM songs s
 		WHERE s.album_id = ?
 		ORDER BY s.track_number, s.title
@@ -358,10 +358,14 @@ func GetAlbumByID(albumID int) (*Album, error) {
 
 	// Calculate total duration
 	totalDuration := 0
+	album.Duration = &totalDuration
 	for _, song := range songs {
-		totalDuration += song.Duration
+		if song.Duration == nil {
+			album.Duration = nil
+			break
+		}
+		totalDuration += *song.Duration
 	}
-	album.Duration = totalDuration
 
 	return &album, nil
 }
@@ -395,7 +399,7 @@ func GetAlbumsByArtistID(artistID int) ([]AlbumSummary, error) {
 	query := `
 		SELECT DISTINCT al.id, al.name, al.year, al.genre, al.record_label, al.release_type, al.original_date, al.total_discs,
 			   COUNT(DISTINCT s.id) as track_count,
-			   COALESCE(SUM(s.duration), 0) as total_duration
+			   ` + totalSongDurationSQL + ` as total_duration
 		FROM albums al
 		INNER JOIN album_artists aa ON al.id = aa.album_id
 		LEFT JOIN songs s ON al.id = s.album_id
@@ -455,7 +459,7 @@ func GetAlbumsByArtist(artistName string) ([]AlbumSummary, error) {
 	query := `
 		SELECT DISTINCT al.id, al.name, al.year, al.genre, al.record_label, al.release_type, al.original_date, al.total_discs,
 			   COUNT(DISTINCT s.id) as track_count,
-			   COALESCE(SUM(s.duration), 0) as total_duration
+			   ` + totalSongDurationSQL + ` as total_duration
 		FROM albums al
 		INNER JOIN album_artists aa ON al.id = aa.album_id
 		INNER JOIN artists a ON aa.artist_id = a.id
@@ -592,7 +596,7 @@ func SearchAlbums(searchQuery string) ([]AlbumSummary, error) {
 	query := `
 		SELECT DISTINCT al.id, al.name, al.year, al.genre, al.record_label, al.release_type, al.original_date, al.total_discs,
 			   COUNT(DISTINCT s.id) as track_count,
-			   COALESCE(SUM(s.duration), 0) as total_duration
+			   ` + totalSongDurationSQL + ` as total_duration
 		FROM albums al
 		LEFT JOIN songs s ON al.id = s.album_id
 		WHERE al.name LIKE ?

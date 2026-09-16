@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -13,8 +14,8 @@ import (
 	"web-music-player/internal/analyzer"
 	"web-music-player/internal/models"
 
-	_ "github.com/mattn/go-sqlite3"
 	"github.com/gin-gonic/gin"
+	_ "github.com/mattn/go-sqlite3"
 )
 
 func setupBPMAPITestDB(t *testing.T) func() {
@@ -45,11 +46,11 @@ func setupBPMAPITestDB(t *testing.T) func() {
 
 	bpmProgress = &analyzer.AnalysisProgress{}
 	aubioAvailable = analyzer.IsAubioAvailable
-	detectSongBPM = analyzer.DetectBPMWithAubio
+	detectSongBPM = analyzer.DetectBPMWithAubioContext
 
 	return func() {
 		aubioAvailable = analyzer.IsAubioAvailable
-		detectSongBPM = analyzer.DetectBPMWithAubio
+		detectSongBPM = analyzer.DetectBPMWithAubioContext
 		_ = models.DB.Close()
 		_ = os.Remove(dbPath)
 	}
@@ -151,7 +152,7 @@ func TestAnalyzeSongBPMEndpoint(t *testing.T) {
 
 	songID := insertTestBPMSong(t, "/analyze.mp3", "Analyze", nil, nil)
 	aubioAvailable = func() bool { return true }
-	detectSongBPM = func(path string) (float64, error) {
+	detectSongBPM = func(_ context.Context, path string) (float64, error) {
 		if path != "/analyze.mp3" {
 			t.Fatalf("unexpected path %q", path)
 		}

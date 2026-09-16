@@ -8,6 +8,7 @@
 package analyzer
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"os"
@@ -17,6 +18,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+
+	"web-music-player/internal/media"
 
 	"github.com/dhowden/tag"
 )
@@ -95,11 +99,17 @@ func parseBPMValue(v any) float64 {
 //  2. `aubio` wrapper binary (invoked as `aubio tempo -i <file>`)
 //  3. `aubiotrack` standalone binary (invoked as `aubiotrack -i <file>`)
 func resolveAubioCommand() (binary string, prefixArgs []string, err error) {
-	if envBin := strings.TrimSpace(os.Getenv(aubioBinEnv)); envBin != "" {
-		if filepath.Base(envBin) == "aubio" {
-			return envBin, []string{"tempo"}, nil
+	if configured := os.Getenv(aubioBinEnv); configured != "" {
+		envBin := strings.TrimSpace(configured)
+		bin, err := lookPath(envBin)
+		if err != nil {
+			return "", nil, fmt.Errorf("%s %q is unavailable: %w", aubioBinEnv, envBin, err)
 		}
-		return envBin, nil, nil
+		base := filepath.Base(bin)
+		if strings.EqualFold(base, "aubio") || strings.EqualFold(base, "aubio.exe") {
+			return bin, []string{"tempo"}, nil
+		}
+		return bin, nil, nil
 	}
 
 	if bin, err := lookPath("aubio"); err == nil {
@@ -113,10 +123,18 @@ func resolveAubioCommand() (binary string, prefixArgs []string, err error) {
 	return "", nil, fmt.Errorf("neither 'aubio' nor 'aubiotrack' found on PATH (or via %s)", aubioBinEnv)
 }
 
-// IsAubioAvailable checks if the aubio CLI tool is installed and on PATH.
-func IsAubioAvailable() bool {
+// AubioCapability reports availability using the same resolver as BPM analysis.
+func AubioCapability() media.ToolCapability {
 	_, _, err := resolveAubioCommand()
-	return err == nil
+	if err != nil {
+		return media.ToolCapability{Reason: err.Error()}
+	}
+	return media.ToolCapability{Available: true}
+}
+
+// IsAubioAvailable checks PATH or the explicit AUBIO_BIN override.
+func IsAubioAvailable() bool {
+	return AubioCapability().Available
 }
 
 // DetectBPMWithAubio analyzes an audio file using the `aubio tempo` CLI tool
@@ -126,14 +144,28 @@ func IsAubioAvailable() bool {
 // the median inter-beat interval, which is robust against occasional missed or
 // extra beats.
 func DetectBPMWithAubio(path string) (float64, error) {
+	return DetectBPMWithAubioContext(context.Background(), path)
+}
+
+// DetectBPMWithAubioContext supports cancellation and limits analysis to two minutes.
+func DetectBPMWithAubioContext(ctx context.Context, path string) (float64, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	binary, prefixArgs, err := resolveAubioCommand()
 	if err != nil {
 		return 0, err
 	}
 
 	args := append(prefixArgs, "-i", path)
-	cmd := exec.Command(binary, args...)
+	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.WaitDelay = time.Second
 	output, err := cmd.Output()
+	if ctx.Err() != nil {
+		return 0, fmt.Errorf("aubio command failed for %s: %w", path, ctx.Err())
+	}
 	if err != nil {
 		return 0, fmt.Errorf("aubio command failed for %s: %w", path, err)
 	}
