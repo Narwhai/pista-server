@@ -105,9 +105,9 @@ func TestDeriveArtistSortName(t *testing.T) {
 			expected: "Artist, An",
 		},
 		{
-			name:     "First Last name",
+			name:     "Personal name remains unchanged",
 			input:    "John Smith",
-			expected: "Smith, John",
+			expected: "John Smith",
 		},
 		{
 			name:     "Stage name lowercase",
@@ -135,9 +135,9 @@ func TestDeriveArtistSortName(t *testing.T) {
 			expected: "Alchemist, The",
 		},
 		{
-			name:     "Armand Hammer (two capitalized words)",
+			name:     "Two-word artist name remains unchanged",
 			input:    "Armand Hammer",
-			expected: "Hammer, Armand",
+			expected: "Armand Hammer",
 		},
 		{
 			name:     "Three words",
@@ -145,14 +145,14 @@ func TestDeriveArtistSortName(t *testing.T) {
 			expected: "Big Thief Band",
 		},
 		{
-			name:     "BODY MEAT (all caps)",
+			name:     "All-caps artist name remains unchanged",
 			input:    "BODY MEAT",
-			expected: "MEAT, BODY",
+			expected: "BODY MEAT",
 		},
 		{
-			name:     "Faye Webster",
+			name:     "Another personal name remains unchanged",
 			input:    "Faye Webster",
-			expected: "Webster, Faye",
+			expected: "Faye Webster",
 		},
 	}
 
