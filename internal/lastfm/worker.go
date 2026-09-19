@@ -2,67 +2,88 @@ package lastfm
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"log"
 	"time"
 )
 
 const (
-	// pollInterval is how often the worker looks for due scrobbles.
-	pollInterval = 30 * time.Second
-	// batchSize matches Last.fm's maximum of 50 scrobbles per request.
-	batchSize = 50
-	// maxAttempts caps retries for transient submission failures.
-	maxAttempts = 8
-	// maxBackoff caps the exponential retry backoff.
-	maxBackoff = 64 * time.Minute
-	// maxScrobbleAge: Last.fm rejects timestamps older than ~14 days; entries
-	// are failed one day earlier to stay clear of that window.
+	pollInterval   = 30 * time.Second
+	batchSize      = 50
+	maxAttempts    = 8
+	maxBackoff     = 64 * time.Minute
 	maxScrobbleAge = 13 * 24 * time.Hour
 )
 
-// Worker drains the scrobble queue in the background.
+// Worker drains one runtime's scrobble queue. It never consults the
+// process-wide model database.
 type Worker struct {
-	// scrobblerFor builds the Scrobbler for a config; replaceable in tests.
-	scrobblerFor func(Config) (Scrobbler, error)
-	// now is replaceable in tests.
-	now func() time.Time
+	db              *sql.DB
+	scrobblerFor    func(Config) (Scrobbler, error)
+	now             func() time.Time
+	pollingInterval time.Duration
 }
 
-func NewWorker() *Worker {
-	return &Worker{scrobblerFor: NewScrobbler, now: time.Now}
+func NewWorker(db *sql.DB) (*Worker, error) {
+	if db == nil {
+		return nil, errors.New("Last.fm worker database is required")
+	}
+	return &Worker{
+		db:              db,
+		scrobblerFor:    NewScrobbler,
+		now:             time.Now,
+		pollingInterval: pollInterval,
+	}, nil
 }
 
-// Start launches the drain loop; it stops when ctx is cancelled.
-func (w *Worker) Start(ctx context.Context) {
-	go func() {
-		ticker := time.NewTicker(pollInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if err := w.Drain(); err != nil {
-					log.Printf("lastfm worker: %v", err)
-				}
+func (w *Worker) Run(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("Last.fm worker context is required")
+	}
+	if w == nil || w.db == nil {
+		return errors.New("Last.fm worker database is required")
+	}
+	if w.pollingInterval <= 0 {
+		return errors.New("Last.fm worker polling interval must be positive")
+	}
+	ticker := time.NewTicker(w.pollingInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			if err := w.DrainContext(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("lastfm worker: %v", err)
 			}
 		}
-	}()
+	}
 }
 
-// Drain submits one batch of due scrobbles. Entries Last.fm ignores and
-// entries that are too old or out of retries are marked failed; transient
-// failures are rescheduled with exponential backoff.
 func (w *Worker) Drain() error {
-	cfg, err := LoadConfig()
+	return w.DrainContext(context.Background())
+}
+
+func (w *Worker) DrainContext(ctx context.Context) error {
+	if ctx == nil {
+		return errors.New("Last.fm drain context is required")
+	}
+	if w == nil || w.db == nil {
+		return errors.New("Last.fm worker database is required")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	config, err := LoadConfigContext(ctx, w.db)
 	if err != nil {
 		return err
 	}
-	if !cfg.Active() {
+	if !config.Active() {
 		return nil
 	}
 
-	entries, err := dueEntries(w.now(), batchSize)
+	entries, err := dueEntriesContext(ctx, w.db, w.now(), batchSize)
 	if err != nil {
 		return err
 	}
@@ -70,48 +91,59 @@ func (w *Worker) Drain() error {
 		return nil
 	}
 
-	// Fail aged-out entries without hitting the API.
 	submittable := entries[:0]
-	for _, e := range entries {
-		if w.now().Sub(e.PlayedAt) > maxScrobbleAge {
-			if err := markFailed(e.ID, "scrobble timestamp too old for last.fm"); err != nil {
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if w.now().Sub(entry.PlayedAt) > maxScrobbleAge {
+			if err := markFailedContext(ctx, w.db, entry.ID, "scrobble timestamp too old for last.fm"); err != nil {
 				return err
 			}
 			continue
 		}
-		submittable = append(submittable, e)
+		submittable = append(submittable, entry)
 	}
 	if len(submittable) == 0 {
 		return nil
 	}
 
-	scrobbler, err := w.scrobblerFor(cfg)
+	scrobbler, err := w.scrobblerFor(config)
 	if err != nil {
 		return err
 	}
-
 	payloads := make([]TrackPayload, len(submittable))
-	for i, e := range submittable {
-		payloads[i] = e.Payload
+	for index, entry := range submittable {
+		payloads[index] = entry.Payload
 	}
-
-	outcomes, err := scrobbler.ScrobbleBatch(payloads)
+	outcomes, err := scrobbler.ScrobbleBatch(ctx, payloads)
 	if err != nil {
-		// Whole-batch (transient) failure: reschedule every entry.
-		for _, e := range submittable {
-			if rerr := w.rescheduleEntry(e, err); rerr != nil {
-				return rerr
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		for _, entry := range submittable {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if rescheduleErr := w.rescheduleEntry(ctx, entry, err); rescheduleErr != nil {
+				return rescheduleErr
 			}
 		}
 		return nil
 	}
+	if len(outcomes) != len(submittable) {
+		return errors.New("Last.fm scrobbler returned an outcome count different from the submitted batch")
+	}
 
-	for i, outcome := range outcomes {
-		entry := submittable[i]
+	for index, outcome := range outcomes {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		entry := submittable[index]
 		if outcome.Ignored {
-			err = markFailed(entry.ID, "ignored by last.fm: "+outcome.Reason)
+			err = markFailedContext(ctx, w.db, entry.ID, "ignored by last.fm: "+outcome.Reason)
 		} else {
-			err = markScrobbled(entry.ID)
+			err = markScrobbledContext(ctx, w.db, entry.ID)
 		}
 		if err != nil {
 			return err
@@ -120,14 +152,17 @@ func (w *Worker) Drain() error {
 	return nil
 }
 
-func (w *Worker) rescheduleEntry(e QueueEntry, cause error) error {
-	attempts := e.Attempts + 1
+func (w *Worker) rescheduleEntry(ctx context.Context, entry QueueEntry, cause error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	attempts := entry.Attempts + 1
 	if attempts >= maxAttempts {
-		return markFailed(e.ID, "gave up after retries: "+cause.Error())
+		return markFailedContext(ctx, w.db, entry.ID, "gave up after retries: "+cause.Error())
 	}
 	backoff := time.Duration(1<<min(attempts, 6)) * time.Minute
 	if backoff > maxBackoff {
 		backoff = maxBackoff
 	}
-	return reschedule(e.ID, attempts, w.now().Add(backoff), cause.Error())
+	return rescheduleContext(ctx, w.db, entry.ID, attempts, w.now().Add(backoff), cause.Error())
 }

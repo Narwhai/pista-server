@@ -3,8 +3,11 @@
 package lastfm
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -59,7 +62,11 @@ func (c Config) Active() bool { return c.Configured() && c.Connected() && c.Enab
 
 // LoadConfig reads the Last.fm settings from the settings table.
 func LoadConfig() (Config, error) {
-	m, err := models.GetAllSettingsMap()
+	return LoadConfigContext(context.Background(), models.DB)
+}
+
+func LoadConfigContext(ctx context.Context, db *sql.DB) (Config, error) {
+	m, err := models.GetAllSettingsMapContext(ctx, db)
 	if err != nil {
 		return Config{}, fmt.Errorf("failed to load settings: %w", err)
 	}
@@ -73,7 +80,24 @@ func LoadConfig() (Config, error) {
 }
 
 func newClient(cfg Config) *session.Client {
+	return newClientContext(context.Background(), cfg)
+}
+
+type contextHTTPClient struct {
+	ctx  context.Context
+	base interface {
+		Do(*http.Request) (*http.Response, error)
+	}
+}
+
+func (c contextHTTPClient) Do(request *http.Request) (*http.Response, error) {
+	return c.base.Do(request.WithContext(c.ctx))
+}
+
+func newClientContext(ctx context.Context, cfg Config) *session.Client {
 	c := session.NewClientWithTimeout(cfg.APIKey, cfg.APISecret, clientTimeoutSeconds)
+	c.SetRetries(0)
+	c.Client = contextHTTPClient{ctx: ctx, base: c.Client}
 	if cfg.SessionKey != "" {
 		c.SetSessionKey(cfg.SessionKey)
 	}
@@ -94,13 +118,20 @@ func AuthURL(cfg Config, callbackURL string) (string, error) {
 
 // ExchangeToken trades an authorized token for a session key and username.
 func ExchangeToken(cfg Config, token string) (sessionKey, username string, err error) {
+	return ExchangeTokenContext(context.Background(), cfg, token)
+}
+
+func ExchangeTokenContext(ctx context.Context, cfg Config, token string) (sessionKey, username string, err error) {
+	if ctx == nil {
+		return "", "", errors.New("last.fm session exchange context is required")
+	}
 	if !cfg.Configured() {
 		return "", "", ErrNotConfigured
 	}
 	if token == "" {
 		return "", "", errors.New("token is required")
 	}
-	s, err := newClient(cfg).Auth.Session(token)
+	s, err := newClientContext(ctx, cfg).Auth.Session(token)
 	if err != nil {
 		return "", "", fmt.Errorf("last.fm session exchange failed: %w", err)
 	}
@@ -127,8 +158,8 @@ type ScrobbleOutcome struct {
 
 // Scrobbler abstracts the gobble-fm client for testability.
 type Scrobbler interface {
-	UpdateNowPlaying(p TrackPayload) error
-	ScrobbleBatch(payloads []TrackPayload) ([]ScrobbleOutcome, error)
+	UpdateNowPlaying(context.Context, TrackPayload) error
+	ScrobbleBatch(context.Context, []TrackPayload) ([]ScrobbleOutcome, error)
 }
 
 type gobbleScrobbler struct {
@@ -143,8 +174,14 @@ func NewScrobbler(cfg Config) (Scrobbler, error) {
 	return gobbleScrobbler{client: newClient(cfg)}, nil
 }
 
-func (g gobbleScrobbler) UpdateNowPlaying(p TrackPayload) error {
-	_, err := g.client.Track.UpdateNowPlaying(fm.UpdateNowPlayingParams{
+func (g gobbleScrobbler) UpdateNowPlaying(ctx context.Context, p TrackPayload) error {
+	if ctx == nil {
+		return errors.New("last.fm now-playing context is required")
+	}
+	client := newClientContext(ctx, Config{
+		APIKey: g.client.APIKey, APISecret: g.client.Secret, SessionKey: g.client.SessionKey, Enabled: true,
+	})
+	_, err := client.Track.UpdateNowPlaying(fm.UpdateNowPlayingParams{
 		Artist:      p.Artist,
 		Track:       p.Track,
 		Album:       p.Album,
@@ -158,7 +195,10 @@ func (g gobbleScrobbler) UpdateNowPlaying(p TrackPayload) error {
 	return nil
 }
 
-func (g gobbleScrobbler) ScrobbleBatch(payloads []TrackPayload) ([]ScrobbleOutcome, error) {
+func (g gobbleScrobbler) ScrobbleBatch(ctx context.Context, payloads []TrackPayload) ([]ScrobbleOutcome, error) {
+	if ctx == nil {
+		return nil, errors.New("last.fm scrobble context is required")
+	}
 	if len(payloads) == 0 {
 		return nil, errors.New("no scrobbles to submit")
 	}
@@ -174,7 +214,10 @@ func (g gobbleScrobbler) ScrobbleBatch(payloads []TrackPayload) ([]ScrobbleOutco
 			Duration:    fm.DurationSeconds(p.Duration),
 		}
 	}
-	res, err := g.client.Track.ScrobbleMulti(params)
+	client := newClientContext(ctx, Config{
+		APIKey: g.client.APIKey, APISecret: g.client.Secret, SessionKey: g.client.SessionKey, Enabled: true,
+	})
+	res, err := client.Track.ScrobbleMulti(params)
 	if err != nil {
 		return nil, fmt.Errorf("last.fm scrobble failed: %w", err)
 	}
@@ -196,6 +239,16 @@ func (g gobbleScrobbler) ScrobbleBatch(payloads []TrackPayload) ([]ScrobbleOutco
 // Multiple primary artists are joined with " & " (Last.fm convention, e.g.
 // "Armand Hammer & The Alchemist"); featured artists are omitted.
 func PayloadForSong(song models.Song) (TrackPayload, error) {
+	return PayloadForSongContext(context.Background(), models.DB, song)
+}
+
+func PayloadForSongContext(ctx context.Context, db *sql.DB, song models.Song) (TrackPayload, error) {
+	if ctx == nil {
+		return TrackPayload{}, errors.New("last.fm payload context is required")
+	}
+	if db == nil {
+		return TrackPayload{}, errors.New("last.fm payload database is required")
+	}
 	if song.Duration == nil || *song.Duration <= 0 {
 		return TrackPayload{}, fmt.Errorf("song %d has unknown duration; cannot submit to last.fm", song.ID)
 	}
@@ -206,7 +259,7 @@ func PayloadForSong(song models.Song) (TrackPayload, error) {
 		return TrackPayload{}, fmt.Errorf("song %d (%s) has no primary artists", song.ID, song.Title)
 	}
 
-	albumArtists, err := models.GetArtistsByAlbumID(song.AlbumID)
+	albumArtists, err := models.GetArtistsByAlbumIDContext(ctx, db, song.AlbumID)
 	if err != nil {
 		return TrackPayload{}, fmt.Errorf("failed to load album artists for song %d: %w", song.ID, err)
 	}

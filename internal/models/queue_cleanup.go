@@ -3,31 +3,42 @@ package models
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 )
 
-// DraftQueueRetention is intentionally server-enforced: browser inactivity must
-// not decide whether a listening session survives a reload.
+// DraftQueueRetention is intentionally server-enforced.
 const DraftQueueRetention = 14 * 24 * time.Hour
 
-// CleanupExpiredDraftQueues removes drafts inactive for at least fourteen days.
 func CleanupExpiredDraftQueues() ([]int, error) {
 	return CleanupExpiredDraftQueuesAt(time.Now().UTC())
 }
 
-// CleanupExpiredDraftQueuesAt accepts a clock value so retention behavior can be
-// tested without relying on wall-clock time.
 func CleanupExpiredDraftQueuesAt(now time.Time) ([]int, error) {
+	if DB == nil {
+		return nil, errors.New("default model database is not initialized")
+	}
+	return CleanupExpiredDraftQueuesAtContext(context.Background(), DB, now)
+}
+
+// CleanupExpiredDraftQueuesAtContext runs one cancellable cleanup transaction.
+func CleanupExpiredDraftQueuesAtContext(ctx context.Context, db *sql.DB, now time.Time) ([]int, error) {
+	if ctx == nil {
+		return nil, errors.New("draft queue cleanup context is required")
+	}
+	if db == nil {
+		return nil, errors.New("draft queue cleanup database is required")
+	}
 	cutoff := now.UTC().Add(-DraftQueueRetention)
 
-	tx, err := DB.Begin()
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, fmt.Errorf("begin draft queue cleanup: %w", err)
 	}
 	defer tx.Rollback()
 
-	rows, err := tx.Query(`
+	rows, err := tx.QueryContext(ctx, `
 		SELECT id, last_activity_at
 		FROM queues
 		WHERE kind = 'draft'
@@ -55,7 +66,7 @@ func CleanupExpiredDraftQueuesAt(now time.Time) ([]int, error) {
 	if err := rows.Close(); err != nil {
 		return nil, fmt.Errorf("close draft queue cleanup query: %w", err)
 	}
-	if _, err := tx.Exec(`
+	if _, err := tx.ExecContext(ctx, `
 		UPDATE queue_app_state
 		SET last_expired_queue_id = NULL, last_expired_at = NULL
 		WHERE id = 1 AND active_queue_id IS NOT NULL
@@ -70,17 +81,17 @@ func CleanupExpiredDraftQueuesAt(now time.Time) ([]int, error) {
 	}
 
 	var activeQueueID sql.NullInt64
-	if err := tx.QueryRow(`
+	if err := tx.QueryRowContext(ctx, `
 		SELECT active_queue_id
 		FROM queue_app_state
 		WHERE id = 1
-	`).Scan(&activeQueueID); err != nil && err != sql.ErrNoRows {
+	`).Scan(&activeQueueID); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("load active queue for cleanup: %w", err)
 	}
 
 	for _, queueID := range expiredIDs {
 		if activeQueueID.Valid && int(activeQueueID.Int64) == queueID {
-			if _, err := tx.Exec(`
+			if _, err := tx.ExecContext(ctx, `
 				UPDATE queue_app_state
 				SET active_queue_id = NULL, last_expired_queue_id = ?, last_expired_at = ?
 				WHERE id = 1
@@ -88,7 +99,7 @@ func CleanupExpiredDraftQueuesAt(now time.Time) ([]int, error) {
 				return nil, fmt.Errorf("record expired active queue: %w", err)
 			}
 		}
-		if _, err := tx.Exec("DELETE FROM queues WHERE id = ?", queueID); err != nil {
+		if _, err := tx.ExecContext(ctx, "DELETE FROM queues WHERE id = ?", queueID); err != nil {
 			return nil, fmt.Errorf("delete expired draft queue: %w", err)
 		}
 	}
@@ -98,32 +109,34 @@ func CleanupExpiredDraftQueuesAt(now time.Time) ([]int, error) {
 	return expiredIDs, nil
 }
 
-// StartDraftQueueCleanup runs cleanup on a fixed backend interval until ctx is
-// cancelled. report is required so cleanup failures are never silently lost.
-func StartDraftQueueCleanup(ctx context.Context, interval time.Duration, report func(error)) error {
+// RunDraftQueueCleanup runs a joinable cleanup loop owned by its caller.
+func RunDraftQueueCleanup(ctx context.Context, db *sql.DB, interval time.Duration, report func(error)) error {
 	if ctx == nil {
-		return fmt.Errorf("draft queue cleanup context is required")
+		return errors.New("draft queue cleanup context is required")
+	}
+	if db == nil {
+		return errors.New("draft queue cleanup database is required")
 	}
 	if interval <= 0 {
-		return fmt.Errorf("draft queue cleanup interval must be positive")
+		return errors.New("draft queue cleanup interval must be positive")
 	}
 	if report == nil {
-		return fmt.Errorf("draft queue cleanup error reporter is required")
+		return errors.New("draft queue cleanup error reporter is required")
 	}
 
-	go func() {
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				if _, err := CleanupExpiredDraftQueues(); err != nil {
-					report(err)
-				}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case now := <-ticker.C:
+			if ctx.Err() != nil {
+				return nil
+			}
+			if _, err := CleanupExpiredDraftQueuesAtContext(ctx, db, now.UTC()); err != nil && ctx.Err() == nil {
+				report(err)
 			}
 		}
-	}()
-	return nil
+	}
 }

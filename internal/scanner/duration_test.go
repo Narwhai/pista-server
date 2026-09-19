@@ -2,6 +2,7 @@ package scanner
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/binary"
 	"log"
@@ -80,11 +81,10 @@ func TestMetadataForkCustomFields(t *testing.T) {
 
 func TestScannerRetainsUnknownDuration(t *testing.T) {
 	t.Chdir(t.TempDir())
-	if err := os.Mkdir("data", 0o700); err != nil {
-		t.Fatal(err)
-	}
 	previousDB := models.DB
-	if err := models.InitDB(); err != nil {
+	var err error
+	models.DB, err = models.OpenDatabase(context.Background(), filepath.Join(t.TempDir(), "music.db"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -93,7 +93,7 @@ func TestScannerRetainsUnknownDuration(t *testing.T) {
 		}
 		models.DB = previousDB
 	})
-	if err := models.MigrateSchema(models.DB); err != nil {
+	if err := models.InitializeSchema(context.Background(), models.DB); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("FFPROBE_BIN", filepath.Join(t.TempDir(), "missing-ffprobe"))
@@ -148,5 +148,42 @@ func TestScannerRetainsUnknownDuration(t *testing.T) {
 	var duration sql.NullInt64
 	if err := models.DB.QueryRow("SELECT duration FROM songs WHERE path = 'unknown.flac'").Scan(&duration); err != nil || duration.Valid {
 		t.Fatalf("rescanned duration = %v, %v; want NULL", duration, err)
+	}
+}
+
+func TestScannerRollsBackSongWhenRelationshipUpdateFails(t *testing.T) {
+	t.Chdir(t.TempDir())
+	previousDB := models.DB
+	db, err := models.OpenDatabase(context.Background(), filepath.Join(t.TempDir(), "music.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	models.DB = db
+	t.Cleanup(func() {
+		models.DB = previousDB
+		if err := db.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	if err := models.InitializeSchema(context.Background(), db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("DROP TABLE song_producers"); err != nil {
+		t.Fatal(err)
+	}
+	path := "atomic.flac"
+	if err := os.WriteFile(path, flacTestMetadata(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FFPROBE_BIN", filepath.Join(t.TempDir(), "missing-ffprobe"))
+	if err := processFileContext(context.Background(), path, path, true); err == nil {
+		t.Fatal("relationship failure was not reported")
+	}
+	var songCount int
+	if err := db.QueryRow("SELECT COUNT(*) FROM songs WHERE path = ?", path).Scan(&songCount); err != nil {
+		t.Fatal(err)
+	}
+	if songCount != 0 {
+		t.Fatalf("partially committed songs = %d", songCount)
 	}
 }

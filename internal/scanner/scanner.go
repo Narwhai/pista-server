@@ -3,7 +3,10 @@ package scanner
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -13,6 +16,7 @@ import (
 	"time"
 
 	"web-music-player/internal/analyzer"
+	"web-music-player/internal/library"
 	"web-music-player/internal/media"
 	"web-music-player/internal/models"
 
@@ -35,55 +39,160 @@ type ScanOptions struct {
 	AlbumID int // Only used for ScanModeAlbum
 }
 
-// ScanDirectory scans a directory for audio files with the specified mode
+// ScanProgress reports completed files and per-file failures.
+type ScanProgress struct {
+	Path      string `json:"path"`
+	Processed int64  `json:"processed"`
+	Failed    int64  `json:"failed"`
+}
+
+type ProgressReporter func(ScanProgress)
+
+// ScanDirectory scans a directory in full mode. Runtime-owned callers should
+// use ScanWithOptionsContext with their configured resolver.
 func ScanDirectory(dir string) error {
 	return ScanWithOptions(ScanOptions{Path: dir, Mode: ScanModeFull})
 }
 
-// ScanWithOptions scans with full control over options
+// ScanWithOptions requires an absolute directory and is retained for direct
+// package callers. Production API work uses ScanWithOptionsContext.
 func ScanWithOptions(opts ScanOptions) error {
+	if opts.Mode == ScanModeAlbum {
+		return errors.New("album scans require a configured library resolver")
+	}
+	if !filepath.IsAbs(opts.Path) {
+		return fmt.Errorf("scan path must be absolute: %q", opts.Path)
+	}
+	resolver, err := library.NewResolver([]string{opts.Path}, "")
+	if err != nil {
+		return err
+	}
+	return ScanWithOptionsContext(context.Background(), resolver, opts, nil)
+}
+
+// ScanWithOptionsContext performs a cancellable scan against configured paths.
+func ScanWithOptionsContext(ctx context.Context, resolver *library.Resolver, opts ScanOptions, report ProgressReporter) error {
+	if ctx == nil {
+		return errors.New("scan context is required")
+	}
+	if resolver == nil {
+		return errors.New("library path resolver is required")
+	}
 	if opts.Mode == "" {
 		opts.Mode = ScanModeFull
 	}
-
-	log.Printf("Starting %s scan of: %s", opts.Mode, opts.Path)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 
 	switch opts.Mode {
 	case ScanModeAlbum:
-		return scanAlbumByID(opts.AlbumID)
+		if opts.AlbumID <= 0 {
+			return errors.New("album id must be positive")
+		}
+		return scanAlbumByID(ctx, resolver, opts.AlbumID, report)
 	case ScanModeQuick:
-		return filepath.Walk(opts.Path, func(path string, info os.FileInfo, err error) error {
-			if err != nil {
-				return err
-			}
-			if info.IsDir() && shouldSkipDirectory(path) {
-				return filepath.SkipDir
-			}
-			if !info.IsDir() && isAudioFile(path) {
-				processFile(path, false) // quick mode - skip existing
-			}
-			return nil
-		})
-	default: // ScanModeFull
-		return filepath.Walk(opts.Path, func(path string, info os.FileInfo, err error) error {
-			if err != nil {
-				return err
-			}
-			if info.IsDir() && shouldSkipDirectory(path) {
-				return filepath.SkipDir
-			}
-			if !info.IsDir() && isAudioFile(path) {
-				processFile(path, true) // full mode - update existing
-			}
-			return nil
-		})
+		return scanDirectory(ctx, resolver, opts.Path, false, report)
+	case ScanModeFull:
+		return scanDirectory(ctx, resolver, opts.Path, true, report)
+	default:
+		return fmt.Errorf("unsupported scan mode %q", opts.Mode)
 	}
 }
 
-// scanAlbumByID rescans all songs in a specific album
-func scanAlbumByID(albumID int) error {
-	// Get all song paths for this album
-	rows, err := models.DB.Query("SELECT path FROM songs WHERE album_id = ?", albumID)
+func scanDirectory(ctx context.Context, resolver *library.Resolver, requestedRoot string, updateExisting bool, report ProgressReporter) error {
+	root, err := resolver.NormalizeScanRoot(requestedRoot)
+	if err != nil {
+		return err
+	}
+	storedPaths, err := loadStoredPathIndex(ctx, resolver)
+	if err != nil {
+		return err
+	}
+	var progress ScanProgress
+	var scanErrors []error
+	walkErr := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if walkErr != nil {
+			scanErrors = append(scanErrors, fmt.Errorf("walk %s: %w", path, walkErr))
+			progress.Failed++
+			progress.Path = path
+			if report != nil {
+				report(progress)
+			}
+			return nil
+		}
+		if entry.IsDir() {
+			if path != root && shouldSkipDirectory(path) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !isAudioFile(path) {
+			return nil
+		}
+		canonical, scanErr := resolver.NormalizeMediaFile(path)
+		storedPath := canonical
+		if existing, exists := storedPaths[canonical]; exists {
+			storedPath = existing
+		}
+		if scanErr == nil {
+			scanErr = processFileContext(ctx, canonical, storedPath, updateExisting)
+			if scanErr == nil {
+				storedPaths[canonical] = storedPath
+			}
+		}
+		progress.Path = canonical
+		progress.Processed++
+		if scanErr != nil {
+			progress.Failed++
+			scanErrors = append(scanErrors, fmt.Errorf("scan %s: %w", path, scanErr))
+		}
+		if report != nil {
+			report(progress)
+		}
+		return nil
+	})
+	if walkErr != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		scanErrors = append(scanErrors, walkErr)
+	}
+	return errors.Join(scanErrors...)
+}
+
+func loadStoredPathIndex(ctx context.Context, resolver *library.Resolver) (map[string]string, error) {
+	rows, err := models.DB.QueryContext(ctx, "SELECT path FROM songs")
+	if err != nil {
+		return nil, fmt.Errorf("query catalog paths before scan: %w", err)
+	}
+	defer rows.Close()
+	index := make(map[string]string)
+	for rows.Next() {
+		var storedPath string
+		if err := rows.Scan(&storedPath); err != nil {
+			return nil, fmt.Errorf("scan catalog path before scan: %w", err)
+		}
+		canonical, err := resolver.ResolveStored(storedPath)
+		if err != nil {
+			return nil, fmt.Errorf("resolve catalog path %q before scan: %w", storedPath, err)
+		}
+		if existing, exists := index[canonical]; exists && existing != storedPath {
+			return nil, fmt.Errorf("catalog paths %q and %q resolve to the same file %q", existing, storedPath, canonical)
+		}
+		index[canonical] = storedPath
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate catalog paths before scan: %w", err)
+	}
+	return index, nil
+}
+
+func scanAlbumByID(ctx context.Context, resolver *library.Resolver, albumID int, report ProgressReporter) error {
+	rows, err := models.DB.QueryContext(ctx, "SELECT path FROM songs WHERE album_id = ?", albumID)
 	if err != nil {
 		return fmt.Errorf("failed to get album songs: %w", err)
 	}
@@ -93,18 +202,35 @@ func scanAlbumByID(albumID int) error {
 	for rows.Next() {
 		var path string
 		if err := rows.Scan(&path); err != nil {
-			continue
+			return fmt.Errorf("scan album song path: %w", err)
 		}
 		paths = append(paths, path)
 	}
-
-	log.Printf("Rescanning album ID %d (%d songs)", albumID, len(paths))
-
-	for _, path := range paths {
-		processFile(path, true) // full update for album rescan
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("iterate album song paths: %w", err)
 	}
 
-	return nil
+	var progress ScanProgress
+	var scanErrors []error
+	for _, storedPath := range paths {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		actualPath, scanErr := resolver.ResolveStored(storedPath)
+		if scanErr == nil {
+			scanErr = processFileContext(ctx, actualPath, storedPath, true)
+		}
+		progress.Path = actualPath
+		progress.Processed++
+		if scanErr != nil {
+			progress.Failed++
+			scanErrors = append(scanErrors, fmt.Errorf("rescan %s: %w", storedPath, scanErr))
+		}
+		if report != nil {
+			report(progress)
+		}
+	}
+	return errors.Join(scanErrors...)
 }
 
 func shouldSkipDirectory(path string) bool {
@@ -121,31 +247,96 @@ func isAudioFile(path string) bool {
 	return ext == ".mp3" || ext == ".flac" || ext == ".ogg" || ext == ".m4a"
 }
 
-// processFile processes a single audio file
-// updateExisting: if true, update existing entries; if false, skip existing
+// processFile is a compatibility helper for focused scanner tests.
 func processFile(path string, updateExisting bool) {
-	// Check if song already exists
+	if err := processFileContext(context.Background(), path, path, updateExisting); err != nil {
+		log.Printf("Error processing file %s: %v", path, err)
+	}
+}
+
+type contextReadSeeker struct {
+	ctx    context.Context
+	source io.ReadSeeker
+}
+
+func (reader *contextReadSeeker) Read(buffer []byte) (int, error) {
+	if err := reader.ctx.Err(); err != nil {
+		return 0, err
+	}
+	count, err := reader.source.Read(buffer)
+	if contextErr := reader.ctx.Err(); contextErr != nil {
+		return count, contextErr
+	}
+	return count, err
+}
+
+func (reader *contextReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	if err := reader.ctx.Err(); err != nil {
+		return 0, err
+	}
+	position, err := reader.source.Seek(offset, whence)
+	if contextErr := reader.ctx.Err(); contextErr != nil {
+		return position, contextErr
+	}
+	return position, err
+}
+
+func readMetadataContext(ctx context.Context, source io.ReadSeekCloser) (tag.Metadata, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	stopClose := context.AfterFunc(ctx, func() {
+		_ = source.Close()
+	})
+	defer stopClose()
+	metadata, err := tag.ReadFrom(&contextReadSeeker{ctx: ctx, source: source})
+	if contextErr := ctx.Err(); contextErr != nil {
+		return nil, contextErr
+	}
+	return metadata, err
+}
+
+// processFileContext processes one file. path is the resolved filesystem path;
+// storedPath preserves an existing legacy database key during album rescans.
+func processFileContext(ctx context.Context, path string, storedPath string, updateExisting bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	processingErrors := make([]error, 0)
+	recordError := func(err error) {
+		if err != nil {
+			processingErrors = append(processingErrors, err)
+		}
+	}
+	resultError := func(err error) error {
+		recordError(err)
+		return errors.Join(processingErrors...)
+	}
 	var existingSongID int
-	err := models.DB.QueryRow("SELECT id FROM songs WHERE path = ?", path).Scan(&existingSongID)
+	err := models.DB.QueryRowContext(ctx, "SELECT id FROM songs WHERE path = ?", storedPath).Scan(&existingSongID)
 	songExists := err == nil
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("look up existing song %q: %w", storedPath, err)
+	}
 
 	// In quick mode, skip existing files
 	if songExists && !updateExisting {
 		log.Printf("Skipping existing file: %s", path)
-		return
+		return nil
 	}
 
 	f, err := os.Open(path)
 	if err != nil {
-		log.Printf("Error opening file %s: %v", path, err)
-		return
+		return fmt.Errorf("open media file: %w", err)
 	}
 	defer f.Close()
 
-	m, err := tag.ReadFrom(f)
+	m, err := readMetadataContext(ctx, f)
 	if err != nil {
-		log.Printf("Error reading tags from %s: %v", path, err)
-		return
+		return fmt.Errorf("read media tags: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 
 	// Extract metadata
@@ -160,8 +351,7 @@ func processFile(path string, updateExisting bool) {
 		albumArtist = artist
 	}
 	if albumArtist == "" {
-		log.Printf("Skipping file %s: no artist information", path)
-		return
+		return errors.New("media file has no artist information")
 	}
 
 	albumName := m.Album()
@@ -196,9 +386,13 @@ func processFile(path string, updateExisting bool) {
 	if producerStr != "" {
 		producerNames := models.SplitProducerEngineerString(producerStr)
 		for _, name := range producerNames {
-			id, err := models.GetOrCreateArtist(name, models.DeriveArtistSortName(name))
+			if err := ctx.Err(); err != nil {
+				return resultError(err)
+			}
+			id, err := models.GetOrCreateArtistContext(ctx, name, models.DeriveArtistSortName(name))
 			if err != nil {
 				log.Printf("Error creating producer '%s': %v", name, err)
+				recordError(fmt.Errorf("create producer %q: %w", name, err))
 				continue
 			}
 			producerIDs = append(producerIDs, id)
@@ -208,9 +402,13 @@ func processFile(path string, updateExisting bool) {
 	if engineerStr != "" {
 		engineerNames := models.SplitProducerEngineerString(engineerStr)
 		for _, name := range engineerNames {
-			id, err := models.GetOrCreateArtist(name, models.DeriveArtistSortName(name))
+			if err := ctx.Err(); err != nil {
+				return resultError(err)
+			}
+			id, err := models.GetOrCreateArtistContext(ctx, name, models.DeriveArtistSortName(name))
 			if err != nil {
 				log.Printf("Error creating engineer '%s': %v", name, err)
+				recordError(fmt.Errorf("create engineer %q: %w", name, err))
 				continue
 			}
 			engineerIDs = append(engineerIDs, id)
@@ -220,9 +418,13 @@ func processFile(path string, updateExisting bool) {
 	if composerStr != "" {
 		composerNames := models.SplitProducerEngineerString(composerStr)
 		for _, name := range composerNames {
-			id, err := models.GetOrCreateArtist(name, models.DeriveArtistSortName(name))
+			if err := ctx.Err(); err != nil {
+				return resultError(err)
+			}
+			id, err := models.GetOrCreateArtistContext(ctx, name, models.DeriveArtistSortName(name))
 			if err != nil {
 				log.Printf("Error creating composer '%s': %v", name, err)
+				recordError(fmt.Errorf("create composer %q: %w", name, err))
 				continue
 			}
 			composerIDs = append(composerIDs, id)
@@ -232,9 +434,13 @@ func processFile(path string, updateExisting bool) {
 	if lyricistStr != "" {
 		lyricistNames := models.SplitProducerEngineerString(lyricistStr)
 		for _, name := range lyricistNames {
-			id, err := models.GetOrCreateArtist(name, models.DeriveArtistSortName(name))
+			if err := ctx.Err(); err != nil {
+				return resultError(err)
+			}
+			id, err := models.GetOrCreateArtistContext(ctx, name, models.DeriveArtistSortName(name))
 			if err != nil {
 				log.Printf("Error creating lyricist '%s': %v", name, err)
+				recordError(fmt.Errorf("create lyricist %q: %w", name, err))
 				continue
 			}
 			lyricistIDs = append(lyricistIDs, id)
@@ -255,8 +461,11 @@ func processFile(path string, updateExisting bool) {
 
 	track, _ := m.Track()
 	var duration *int
-	seconds, durationErr := media.ReadDuration(context.Background(), path)
+	seconds, durationErr := media.ReadDuration(ctx, path)
 	if durationErr != nil {
+		if ctx.Err() != nil {
+			return resultError(ctx.Err())
+		}
 		log.Printf("Unknown duration for %s (retaining track): %v", path, durationErr)
 	} else {
 		duration = &seconds
@@ -269,47 +478,98 @@ func processFile(path string, updateExisting bool) {
 	releaseCountry := releaseCountryRaw
 
 	// Parse album artist string into individual artists
-	albumArtistIDs, err := models.GetOrCreateArtistsFromStringWithSort(albumArtist, "")
-	if err != nil || len(albumArtistIDs) == 0 {
-		log.Printf("Error parsing album artists '%s': %v", albumArtist, err)
-		return
+	if err := ctx.Err(); err != nil {
+		return resultError(err)
+	}
+	albumArtistIDs, err := models.GetOrCreateArtistsFromStringWithSortContext(ctx, albumArtist, "")
+	if err != nil {
+		return resultError(fmt.Errorf("parse album artists %q: %w", albumArtist, err))
+	}
+	if len(albumArtistIDs) == 0 {
+		return resultError(fmt.Errorf("parse album artists %q: no artists found", albumArtist))
 	}
 
 	// Get or create album
-	albumID, err := models.GetOrCreateAlbum(albumName, albumArtistIDs, year, genre, label, releaseType, originalDate, totalDiscs)
+	if err := ctx.Err(); err != nil {
+		return resultError(err)
+	}
+	albumID, err := models.GetOrCreateAlbumContext(ctx, albumName, albumArtistIDs, year, genre, label, releaseType, originalDate, totalDiscs)
 	if err != nil {
-		log.Printf("Error creating/getting album %s: %v", albumName, err)
-		return
+		return resultError(fmt.Errorf("create or load album %q: %w", albumName, err))
 	}
 
 	// Parse and insert labels
-	labelIDs, err := models.GetOrCreateLabelsFromString(label)
+	labelIDs, err := models.GetOrCreateLabelsFromStringContext(ctx, label)
 	if err != nil {
 		log.Printf("Error parsing labels '%s': %v", label, err)
-	}
-	if err := models.InsertAlbumLabels(albumID, labelIDs); err != nil {
-		log.Printf("Error inserting album labels for album %d: %v", albumID, err)
+		recordError(fmt.Errorf("parse labels %q: %w", label, err))
+	} else {
+		if err := ctx.Err(); err != nil {
+			return resultError(err)
+		}
+		if err := models.InsertAlbumLabelsContext(ctx, albumID, labelIDs); err != nil {
+			log.Printf("Error inserting album labels for album %d: %v", albumID, err)
+			recordError(fmt.Errorf("insert labels for album %d: %w", albumID, err))
+		}
 	}
 
-	// Start a transaction for song processing
-	tx, err := models.DB.Begin()
+	if err := errors.Join(processingErrors...); err != nil {
+		return err
+	}
+	primaryArtistIDs, featuredArtistIDs, err := resolveSongArtists(ctx, allArtistsString, albumArtistIDs)
 	if err != nil {
-		log.Printf("Error starting transaction: %v", err)
-		return
+		return resultError(err)
 	}
 
-	// Use helper function to handle transaction rollback/commit
-	songID, err := processSongInTransaction(tx, path, title, albumID, track, duration, discNum, totalDiscs, originalDate, label, releaseType, releaseCountry, songExists)
+	// Song metadata and every song-specific relationship publish atomically.
+	if err := ctx.Err(); err != nil {
+		return resultError(err)
+	}
+	tx, err := models.DB.BeginTx(ctx, nil)
 	if err != nil {
-		tx.Rollback()
-		log.Printf("Error processing song '%s': %v", title, err)
-		return
+		return resultError(fmt.Errorf("begin song transaction: %w", err))
 	}
-
-	// Commit song insert/update
+	defer tx.Rollback()
+	songID, err := processSongInTransaction(ctx, tx, storedPath, title, albumID, track, duration, discNum, totalDiscs, originalDate, label, releaseType, releaseCountry, songExists)
+	if err != nil {
+		return resultError(fmt.Errorf("process song %q: %w", title, err))
+	}
+	if bpmFromTag > 0 {
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE songs SET bpm = ?, bpm_source = 'tag' WHERE id = ? AND (bpm_source IS NULL OR bpm_source != 'manual')",
+			bpmFromTag, songID,
+		); err != nil {
+			return resultError(fmt.Errorf("update BPM for song %q: %w", title, err))
+		}
+	}
+	if err := models.InsertSongProducersTxContext(ctx, tx, songID, producerIDs); err != nil {
+		return resultError(fmt.Errorf("update producers for song %q: %w", title, err))
+	}
+	if err := models.InsertSongEngineersTxContext(ctx, tx, songID, engineerIDs); err != nil {
+		return resultError(fmt.Errorf("update engineers for song %q: %w", title, err))
+	}
+	if err := models.InsertSongComposersTxContext(ctx, tx, songID, composerIDs); err != nil {
+		return resultError(fmt.Errorf("update composers for song %q: %w", title, err))
+	}
+	if err := models.InsertSongLyricistsTxContext(ctx, tx, songID, lyricistIDs); err != nil {
+		return resultError(fmt.Errorf("update lyricists for song %q: %w", title, err))
+	}
+	if len(languages) > 0 {
+		if err := models.InsertSongLanguagesTxContext(ctx, tx, songID, languages); err != nil {
+			return resultError(fmt.Errorf("update languages for song %q: %w", title, err))
+		}
+	}
+	if err := insertSongArtistsTx(ctx, tx, songID, primaryArtistIDs, true); err != nil {
+		return resultError(fmt.Errorf("update primary artists for song %q: %w", title, err))
+	}
+	if err := insertSongArtistsTx(ctx, tx, songID, featuredArtistIDs, false); err != nil {
+		return resultError(fmt.Errorf("update featured artists for song %q: %w", title, err))
+	}
+	if err := ctx.Err(); err != nil {
+		return resultError(err)
+	}
 	if err := tx.Commit(); err != nil {
-		log.Printf("Error committing transaction: %v", err)
-		return
+		return resultError(fmt.Errorf("commit song transaction: %w", err))
 	}
 
 	if songExists {
@@ -317,124 +577,39 @@ func processFile(path string, updateExisting bool) {
 	} else {
 		log.Printf("Added new song: %s (ID: %d)", title, songID)
 	}
-
-	// Store BPM from embedded tag (if present and no manual override exists)
 	if bpmFromTag > 0 {
-		// Only overwrite if not manually set
-		_, err := models.DB.Exec(
-			"UPDATE songs SET bpm = ?, bpm_source = 'tag' WHERE id = ? AND (bpm_source IS NULL OR bpm_source != 'manual')",
-			bpmFromTag, songID)
-		if err != nil {
-			log.Printf("Error updating BPM for song '%s': %v", title, err)
-		} else {
-			log.Printf("  -> BPM from tag: %.1f for song: %s", bpmFromTag, title)
-		}
+		log.Printf("  -> BPM from tag: %.1f for song: %s", bpmFromTag, title)
 	}
-
-	// Insert producers
-	if err := models.InsertSongProducers(songID, producerIDs); err != nil {
-		log.Printf("Error updating producers for song '%s': %v", title, err)
-	} else if len(producerIDs) > 0 {
+	if len(producerIDs) > 0 {
 		log.Printf("  -> Updated %d producer(s) for song: %s", len(producerIDs), title)
 	}
-
-	// Insert engineers
-	if err := models.InsertSongEngineers(songID, engineerIDs); err != nil {
-		log.Printf("Error updating engineers for song '%s': %v", title, err)
-	} else if len(engineerIDs) > 0 {
+	if len(engineerIDs) > 0 {
 		log.Printf("  -> Updated %d engineer(s) for song: %s", len(engineerIDs), title)
 	}
-
-	// Insert composers
-	if err := models.InsertSongComposers(songID, composerIDs); err != nil {
-		log.Printf("Error updating composers for song '%s': %v", title, err)
-	} else if len(composerIDs) > 0 {
+	if len(composerIDs) > 0 {
 		log.Printf("  -> Updated %d composer(s) for song: %s", len(composerIDs), title)
 	}
-
-	// Insert lyricists
-	if err := models.InsertSongLyricists(songID, lyricistIDs); err != nil {
-		log.Printf("Error updating lyricists for song '%s': %v", title, err)
-	} else if len(lyricistIDs) > 0 {
+	if len(lyricistIDs) > 0 {
 		log.Printf("  -> Updated %d lyricist(s) for song: %s", len(lyricistIDs), title)
 	}
-
-	// Insert languages (parsed from the tag's language field)
 	if len(languages) > 0 {
-		if err := models.InsertSongLanguages(songID, languages); err != nil {
-			log.Printf("Error updating languages for song '%s': %v", title, err)
-		} else {
-			log.Printf("  -> Updated %d language(s) for song: %s", len(languages), title)
-		}
+		log.Printf("  -> Updated %d language(s) for song: %s", len(languages), title)
 	}
-
-	// Determine primary vs featured artists
-	var primaryArtistIDs []int
-	var featuredArtistIDs []int
-
-	if allArtistsString != "" {
-		allArtistNames := strings.Split(allArtistsString, ";")
-
-		// Create a map of album artist names for quick lookup
-		albumArtistNameMap := make(map[string]bool)
-		for _, id := range albumArtistIDs {
-			var artistName string
-			err := models.DB.QueryRow("SELECT name FROM artists WHERE id = ?", id).Scan(&artistName)
-			if err == nil {
-				albumArtistNameMap[strings.ToLower(strings.TrimSpace(artistName))] = true
-			}
-		}
-
-		// Classify each artist as primary or featured
-		for _, artistName := range allArtistNames {
-			artistName = strings.TrimSpace(artistName)
-			if artistName == "" {
-				continue
-			}
-
-			artistID, err := models.GetOrCreateArtist(artistName, models.DeriveArtistSortName(artistName))
-			if err != nil {
-				log.Printf("Error creating artist '%s': %v", artistName, err)
-				continue
-			}
-
-			if albumArtistNameMap[strings.ToLower(artistName)] {
-				primaryArtistIDs = append(primaryArtistIDs, artistID)
-			} else {
-				featuredArtistIDs = append(featuredArtistIDs, artistID)
-			}
-		}
-	}
-
-	// If no artists found in ARTISTS field, use album artists as primary
-	if len(primaryArtistIDs) == 0 {
-		primaryArtistIDs = albumArtistIDs
-	}
-
 	log.Printf("Scanned: %s by %s (Primary: %d, Featured: %d)",
 		title, albumArtist, len(primaryArtistIDs), len(featuredArtistIDs))
-
-	// Insert primary artists
-	if err := insertSongArtists(songID, primaryArtistIDs, true); err != nil {
-		log.Printf("Error updating primary artists for song '%s': %v", title, err)
-	}
-
-	// Insert featured artists
-	if err := insertSongArtists(songID, featuredArtistIDs, false); err != nil {
-		log.Printf("Error updating featured artists for song '%s': %v", title, err)
-	}
+	return nil
 }
 
 // processSongInTransaction handles song INSERT/UPDATE within a transaction
 // Returns the song ID (either existing or newly created)
-func processSongInTransaction(tx *sql.Tx, path, title string, albumID, track int, duration *int, discNum, totalDiscs int, originalDate, label, releaseType, releaseCountry string, songExists bool) (int, error) {
+func processSongInTransaction(ctx context.Context, tx *sql.Tx, path, title string, albumID, track int, duration *int, discNum, totalDiscs int, originalDate, label, releaseType, releaseCountry string, songExists bool) (int, error) {
 	now := time.Now()
 	var err error
 
 	if songExists {
 		// Update existing song
 		// Only overwrite release_country when a non-empty value is present
-		_, err = tx.Exec(`
+		_, err = tx.ExecContext(ctx, `
 			UPDATE songs SET
 				title = ?,
 				album_id = ?,
@@ -454,7 +629,7 @@ func processSongInTransaction(tx *sql.Tx, path, title string, albumID, track int
 
 		// Get the existing song ID
 		var songID int
-		err = tx.QueryRow("SELECT id FROM songs WHERE path = ?", path).Scan(&songID)
+		err = tx.QueryRowContext(ctx, "SELECT id FROM songs WHERE path = ?", path).Scan(&songID)
 		if err != nil {
 			return 0, fmt.Errorf("failed to get song ID after update: %w", err)
 		}
@@ -462,7 +637,7 @@ func processSongInTransaction(tx *sql.Tx, path, title string, albumID, track int
 	}
 
 	// Insert new song
-	_, err = tx.Exec(`
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO songs (path, title, album_id, track_number, duration, disc_number, total_discs, original_date, record_label, release_type, release_country, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 	`, path, title, albumID, track, duration, discNum, totalDiscs, originalDate, label, releaseType, releaseCountry, now)
@@ -472,14 +647,14 @@ func processSongInTransaction(tx *sql.Tx, path, title string, albumID, track int
 
 	// Get the new song ID using last_insert_rowid() within the same transaction
 	var songID int
-	err = tx.QueryRow("SELECT last_insert_rowid()").Scan(&songID)
+	err = tx.QueryRowContext(ctx, "SELECT last_insert_rowid()").Scan(&songID)
 	if err != nil {
 		return 0, fmt.Errorf("failed to get new song ID: %w", err)
 	}
 
 	// Verify the insert by querying the path (sanity check)
 	var verifyPath string
-	err = tx.QueryRow("SELECT path FROM songs WHERE id = ?", songID).Scan(&verifyPath)
+	err = tx.QueryRowContext(ctx, "SELECT path FROM songs WHERE id = ?", songID).Scan(&verifyPath)
 	if err != nil || verifyPath != path {
 		return 0, fmt.Errorf("song insert verification failed: expected path %s, got %s, err: %v", path, verifyPath, err)
 	}
@@ -487,24 +662,58 @@ func processSongInTransaction(tx *sql.Tx, path, title string, albumID, track int
 	return songID, nil
 }
 
-func insertSongArtists(songID int, artistIDs []int, isPrimary bool) error {
-	// Delete existing relationships for this song + isPrimary combo
-	_, err := models.DB.Exec(`
-		DELETE FROM song_artists 
-		WHERE song_id = ? AND is_primary = ?
-	`, songID, isPrimary)
-	if err != nil {
-		return err
+func resolveSongArtists(ctx context.Context, allArtists string, albumArtistIDs []int) ([]int, []int, error) {
+	if allArtists == "" {
+		return albumArtistIDs, nil, nil
+	}
+	albumArtistNames := make(map[string]bool)
+	for _, artistID := range albumArtistIDs {
+		var artistName string
+		if err := models.DB.QueryRowContext(ctx, "SELECT name FROM artists WHERE id = ?", artistID).Scan(&artistName); err != nil {
+			return nil, nil, fmt.Errorf("load album artist %d: %w", artistID, err)
+		}
+		albumArtistNames[strings.ToLower(strings.TrimSpace(artistName))] = true
 	}
 
-	// Insert new relationships
+	var primaryArtistIDs []int
+	var featuredArtistIDs []int
+	for _, artistName := range strings.Split(allArtists, ";") {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, err
+		}
+		artistName = strings.TrimSpace(artistName)
+		if artistName == "" {
+			continue
+		}
+		artistID, err := models.GetOrCreateArtistContext(ctx, artistName, models.DeriveArtistSortName(artistName))
+		if err != nil {
+			return nil, nil, fmt.Errorf("create song artist %q: %w", artistName, err)
+		}
+		if albumArtistNames[strings.ToLower(artistName)] {
+			primaryArtistIDs = append(primaryArtistIDs, artistID)
+		} else {
+			featuredArtistIDs = append(featuredArtistIDs, artistID)
+		}
+	}
+	if len(primaryArtistIDs) == 0 {
+		primaryArtistIDs = albumArtistIDs
+	}
+	return primaryArtistIDs, featuredArtistIDs, nil
+}
+
+func insertSongArtistsTx(ctx context.Context, tx *sql.Tx, songID int, artistIDs []int, isPrimary bool) error {
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM song_artists
+		WHERE song_id = ? AND is_primary = ?
+	`, songID, isPrimary); err != nil {
+		return fmt.Errorf("delete old song artists: %w", err)
+	}
 	for position, artistID := range artistIDs {
-		_, err := models.DB.Exec(`
+		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO song_artists (song_id, artist_id, is_primary, position)
 			VALUES (?, ?, ?, ?)
-		`, songID, artistID, isPrimary, position)
-		if err != nil {
-			log.Printf("Error inserting song_artist (song=%d, artist=%d): %v", songID, artistID, err)
+		`, songID, artistID, isPrimary, position); err != nil {
+			return fmt.Errorf("insert song artist %d: %w", artistID, err)
 		}
 	}
 	return nil

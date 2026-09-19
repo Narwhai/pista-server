@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -19,7 +20,7 @@ import (
 
 func TestMediaCapabilitiesEndpoint(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	router := testRouter()
+	router := testRouter(t)
 	dir := t.TempDir()
 	t.Setenv("PATH", dir)
 	t.Setenv("FFPROBE_BIN", "")
@@ -82,11 +83,10 @@ func TestMediaCapabilitiesEndpoint(t *testing.T) {
 func TestAPINullableDurationsAndScrobbleRefusal(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	t.Chdir(t.TempDir())
-	if err := os.Mkdir("data", 0o700); err != nil {
-		t.Fatal(err)
-	}
 	previousDB := models.DB
-	if err := models.InitDB(); err != nil {
+	var err error
+	models.DB, err = models.OpenDatabase(context.Background(), filepath.Join(t.TempDir(), "media-api.db"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
@@ -95,7 +95,7 @@ func TestAPINullableDurationsAndScrobbleRefusal(t *testing.T) {
 		}
 		models.DB = previousDB
 	})
-	if err := models.MigrateSchema(models.DB); err != nil {
+	if err := models.InitializeSchema(context.Background(), models.DB); err != nil {
 		t.Fatal(err)
 	}
 	artistID, err := models.GetOrCreateArtist("Duration Artist", "Duration Artist")
@@ -122,7 +122,7 @@ func TestAPINullableDurationsAndScrobbleRefusal(t *testing.T) {
 		}
 		songIDs = append(songIDs, int(id))
 	}
-	router := testRouter()
+	router := testRouter(t)
 	for _, path := range []string{"/api/songs", "/api/search?q=Duration"} {
 		response := queueAPIRequest(t, router, http.MethodGet, path, "")
 		if response.Code != http.StatusOK {

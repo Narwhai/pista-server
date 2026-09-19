@@ -1,35 +1,132 @@
 package models
 
 import (
+	"context"
 	"database/sql"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 
 	_ "github.com/mattn/go-sqlite3"
 )
 
+const (
+	ApplicationID        = 0x574D5031
+	CurrentSchemaVersion = 2
+)
+
+// DB remains the default model store while the model layer is incrementally
+// converted to explicit stores. RuntimeDatabaseLease guarantees that a
+// reusable application runtime never silently replaces another runtime's DB.
 var DB *sql.DB
 
-func InitDB() error {
-	var err error
-	DB, err = sql.Open("sqlite3", "data/music.db?_journal_mode=WAL&_busy_timeout=5000&_foreign_keys=on")
+var defaultDatabase = struct {
+	sync.Mutex
+	leased bool
+}{}
+
+// OpenDatabase opens and verifies an explicitly located SQLite database.
+// It does not mutate the process-wide default model store.
+func OpenDatabase(ctx context.Context, path string) (*sql.DB, error) {
+	if ctx == nil {
+		return nil, errors.New("database context is required")
+	}
+	if !filepath.IsAbs(path) {
+		return nil, fmt.Errorf("database path must be absolute: %q", path)
+	}
+
+	databaseURL := &url.URL{Scheme: "file", Path: filepath.Clean(path)}
+	query := databaseURL.Query()
+	query.Set("_busy_timeout", "5000")
+	query.Set("_foreign_keys", "on")
+	databaseURL.RawQuery = query.Encode()
+
+	db, err := sql.Open("sqlite3", databaseURL.String())
 	if err != nil {
-		return err
+		return nil, fmt.Errorf("open database %s: %w", path, err)
+	}
+	db.SetMaxIdleConns(2)
+	if err := db.PingContext(ctx); err != nil {
+		return nil, errors.Join(
+			fmt.Errorf("ping database %s: %w", path, err),
+			closeDatabaseAfterOpenFailure(db),
+		)
 	}
 
-	// Enable foreign key constraints
-	_, err = DB.Exec("PRAGMA foreign_keys = ON")
-	if err != nil {
-		return err
+	var foreignKeys int
+	if err := db.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&foreignKeys); err != nil {
+		return nil, errors.Join(
+			fmt.Errorf("verify database foreign keys: %w", err),
+			closeDatabaseAfterOpenFailure(db),
+		)
 	}
-
-	// Create fresh schema with junction tables
-	if err := createJunctionTableSchema(); err != nil {
-		return err
+	if foreignKeys != 1 {
+		return nil, errors.Join(
+			errors.New("sqlite foreign key enforcement is disabled"),
+			closeDatabaseAfterOpenFailure(db),
+		)
 	}
+	return db, nil
+}
 
+func closeDatabaseAfterOpenFailure(db *sql.DB) error {
+	if err := db.Close(); err != nil {
+		return fmt.Errorf("close database after open failure: %w", err)
+	}
 	return nil
 }
 
-func createJunctionTableSchema() error {
+// ConfigureRuntimeDatabase enables persistent runtime pragmas only after the
+// database has been identified, backed up when needed, and migrated safely.
+func ConfigureRuntimeDatabase(ctx context.Context, db *sql.DB) error {
+	if ctx == nil {
+		return errors.New("database configuration context is required")
+	}
+	if db == nil {
+		return errors.New("database configuration handle is required")
+	}
+	var journalMode string
+	if err := db.QueryRowContext(ctx, "PRAGMA journal_mode = WAL").Scan(&journalMode); err != nil {
+		return fmt.Errorf("enable SQLite WAL mode: %w", err)
+	}
+	if !strings.EqualFold(journalMode, "wal") {
+		return fmt.Errorf("enable SQLite WAL mode: SQLite selected %q", journalMode)
+	}
+	return nil
+}
+
+// AcquireRuntimeDatabase installs db as the default store for legacy model
+// functions. Only one runtime may hold the lease in a process.
+func AcquireRuntimeDatabase(db *sql.DB) (func(), error) {
+	if db == nil {
+		return nil, errors.New("runtime database is required")
+	}
+	defaultDatabase.Lock()
+	defer defaultDatabase.Unlock()
+	if defaultDatabase.leased || DB != nil {
+		return nil, errors.New("a default model database is already active")
+	}
+	defaultDatabase.leased = true
+	DB = db
+	resetPlaylistUndoStore()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			defaultDatabase.Lock()
+			DB = nil
+			defaultDatabase.leased = false
+			resetPlaylistUndoStore()
+			defaultDatabase.Unlock()
+		})
+	}, nil
+}
+
+func createJunctionTableSchema(ctx context.Context, db *sql.Tx) error {
 	schema := `
 	-- Artists table
 	CREATE TABLE IF NOT EXISTS artists (
@@ -72,11 +169,11 @@ func createJunctionTableSchema() error {
 		release_country TEXT,
 		bpm REAL,
 		bpm_source TEXT,
+		play_count INTEGER NOT NULL DEFAULT 0,
 		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 		FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE
 	);
 	CREATE INDEX IF NOT EXISTS idx_song_title ON songs(title);
-	CREATE INDEX IF NOT EXISTS idx_song_bpm ON songs(bpm);
 	CREATE INDEX IF NOT EXISTS idx_song_album_id ON songs(album_id);
 	CREATE INDEX IF NOT EXISTS idx_song_track_number ON songs(track_number);
 
@@ -364,6 +461,27 @@ func createJunctionTableSchema() error {
 	CREATE INDEX IF NOT EXISTS idx_scrobble_queue_due ON scrobble_queue(status, next_retry_at);
 	`
 
-	_, err := DB.Exec(schema)
+	_, err := db.ExecContext(ctx, schema)
 	return err
+}
+
+// BackupDatabase uses SQLite's VACUUM INTO operation, which includes committed
+// WAL contents. The destination must not already exist.
+func BackupDatabase(ctx context.Context, db *sql.DB, destination string) error {
+	if !filepath.IsAbs(destination) {
+		return fmt.Errorf("database backup path must be absolute: %q", destination)
+	}
+	if _, err := os.Stat(destination); err == nil {
+		return fmt.Errorf("database backup destination already exists: %s", destination)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("inspect database backup destination %s: %w", destination, err)
+	}
+	if _, err := db.ExecContext(ctx, "VACUUM INTO ?", destination); err != nil {
+		backupErr := fmt.Errorf("back up database to %s: %w", destination, err)
+		if removeErr := os.Remove(destination); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			return errors.Join(backupErr, fmt.Errorf("remove incomplete database backup %s: %w", destination, removeErr))
+		}
+		return backupErr
+	}
+	return nil
 }

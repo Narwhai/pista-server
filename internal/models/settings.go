@@ -1,9 +1,15 @@
 package models
 
 import (
+	"context"
 	"database/sql"
+	"errors"
+	"fmt"
+	"strconv"
 	"time"
 )
+
+const settingsCancellationBusyTimeoutMillis = 100
 
 type Setting struct {
 	Key       string `json:"key"`
@@ -11,102 +17,200 @@ type Setting struct {
 	UpdatedAt string `json:"updated_at"`
 }
 
-// GetAllSettings returns all settings as a slice.
 func GetAllSettings() ([]Setting, error) {
-	rows, err := DB.Query("SELECT key, value, updated_at FROM settings ORDER BY key")
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-
-	var settings []Setting
-	for rows.Next() {
-		var s Setting
-		if err := rows.Scan(&s.Key, &s.Value, &s.UpdatedAt); err != nil {
-			return nil, err
-		}
-		settings = append(settings, s)
-	}
-	if settings == nil {
-		settings = []Setting{}
-	}
-	return settings, rows.Err()
+	return GetAllSettingsContext(context.Background(), DB)
 }
 
-// GetAllSettingsMap returns all settings as a key→value map.
-func GetAllSettingsMap() (map[string]string, error) {
-	rows, err := DB.Query("SELECT key, value FROM settings")
-	if err != nil {
-		return nil, err
+func GetAllSettingsContext(ctx context.Context, db *sql.DB) ([]Setting, error) {
+	if ctx == nil {
+		return nil, errors.New("settings context is required")
 	}
-	defer rows.Close()
-
-	m := make(map[string]string)
-	for rows.Next() {
-		var key, value string
-		if err := rows.Scan(&key, &value); err != nil {
-			return nil, err
-		}
-		m[key] = value
+	if db == nil {
+		return nil, errors.New("settings database is required")
 	}
-	return m, rows.Err()
-}
-
-// GetSetting returns a single setting by key.
-func GetSetting(key string) (*Setting, error) {
-	var s Setting
-	err := DB.QueryRow("SELECT key, value, updated_at FROM settings WHERE key = ?", key).
-		Scan(&s.Key, &s.Value, &s.UpdatedAt)
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &s, nil
-}
-
-// SetSetting upserts a setting (insert or update).
-func SetSetting(key, value string) error {
-	now := time.Now().UTC().Format(time.RFC3339)
-	_, err := DB.Exec(`
-		INSERT INTO settings (key, value, updated_at)
-		VALUES (?, ?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-	`, key, value, now)
-	return err
-}
-
-// SetSettings upserts multiple settings in a single transaction.
-func SetSettings(settings map[string]string) error {
-	tx, err := DB.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	stmt, err := tx.Prepare(`
-		INSERT INTO settings (key, value, updated_at)
-		VALUES (?, ?, ?)
-		ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
-	`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-
-	now := time.Now().UTC().Format(time.RFC3339)
-	for key, value := range settings {
-		if _, err := stmt.Exec(key, value, now); err != nil {
+	settings := make([]Setting, 0)
+	err := withSettingsConnection(ctx, db, func(connection *sql.Conn) error {
+		rows, err := connection.QueryContext(ctx, "SELECT key, value, updated_at FROM settings ORDER BY key")
+		if err != nil {
 			return err
 		}
-	}
-
-	return tx.Commit()
+		defer rows.Close()
+		for rows.Next() {
+			var setting Setting
+			if err := rows.Scan(&setting.Key, &setting.Value, &setting.UpdatedAt); err != nil {
+				return err
+			}
+			settings = append(settings, setting)
+		}
+		return rows.Err()
+	})
+	return settings, err
 }
 
-// DeleteSetting removes a setting by key.
+func GetAllSettingsMap() (map[string]string, error) {
+	return GetAllSettingsMapContext(context.Background(), DB)
+}
+
+func GetAllSettingsMapContext(ctx context.Context, db *sql.DB) (map[string]string, error) {
+	if ctx == nil {
+		return nil, errors.New("settings context is required")
+	}
+	if db == nil {
+		return nil, errors.New("settings database is required")
+	}
+	settings := make(map[string]string)
+	err := withSettingsConnection(ctx, db, func(connection *sql.Conn) error {
+		rows, err := connection.QueryContext(ctx, "SELECT key, value FROM settings")
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var key string
+			var value string
+			if err := rows.Scan(&key, &value); err != nil {
+				return err
+			}
+			settings[key] = value
+		}
+		return rows.Err()
+	})
+	return settings, err
+}
+
+func GetSetting(key string) (*Setting, error) {
+	return GetSettingContext(context.Background(), DB, key)
+}
+
+func GetSettingContext(ctx context.Context, db *sql.DB, key string) (*Setting, error) {
+	if ctx == nil {
+		return nil, errors.New("settings context is required")
+	}
+	if db == nil {
+		return nil, errors.New("settings database is required")
+	}
+	var setting *Setting
+	err := withSettingsConnection(ctx, db, func(connection *sql.Conn) error {
+		candidate := &Setting{}
+		err := connection.QueryRowContext(ctx, "SELECT key, value, updated_at FROM settings WHERE key = ?", key).
+			Scan(&candidate.Key, &candidate.Value, &candidate.UpdatedAt)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		setting = candidate
+		return nil
+	})
+	return setting, err
+}
+
+func SetSetting(key string, value string) error {
+	return SetSettingContext(context.Background(), DB, key, value)
+}
+
+func SetSettingContext(ctx context.Context, db *sql.DB, key string, value string) error {
+	if ctx == nil {
+		return errors.New("settings context is required")
+	}
+	if db == nil {
+		return errors.New("settings database is required")
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	return withSettingsConnection(ctx, db, func(connection *sql.Conn) error {
+		_, err := connection.ExecContext(ctx, `
+			INSERT INTO settings (key, value, updated_at)
+			VALUES (?, ?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+		`, key, value, now)
+		return err
+	})
+}
+
+func SetSettings(settings map[string]string) error {
+	return SetSettingsContext(context.Background(), DB, settings)
+}
+
+func SetSettingsContext(ctx context.Context, db *sql.DB, settings map[string]string) error {
+	if ctx == nil {
+		return errors.New("settings context is required")
+	}
+	if db == nil {
+		return errors.New("settings database is required")
+	}
+	return withSettingsConnection(ctx, db, func(connection *sql.Conn) error {
+		transaction, err := connection.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer transaction.Rollback()
+		statement, err := transaction.PrepareContext(ctx, `
+			INSERT INTO settings (key, value, updated_at)
+			VALUES (?, ?, ?)
+			ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
+		`)
+		if err != nil {
+			return err
+		}
+		defer statement.Close()
+		now := time.Now().UTC().Format(time.RFC3339)
+		for key, value := range settings {
+			if _, err := statement.ExecContext(ctx, key, value, now); err != nil {
+				return err
+			}
+		}
+		return transaction.Commit()
+	})
+}
+
 func DeleteSetting(key string) error {
-	_, err := DB.Exec("DELETE FROM settings WHERE key = ?", key)
-	return err
+	return DeleteSettingContext(context.Background(), DB, key)
+}
+
+func DeleteSettingContext(ctx context.Context, db *sql.DB, key string) error {
+	if ctx == nil {
+		return errors.New("settings context is required")
+	}
+	if db == nil {
+		return errors.New("settings database is required")
+	}
+	return withSettingsConnection(ctx, db, func(connection *sql.Conn) error {
+		_, err := connection.ExecContext(ctx, "DELETE FROM settings WHERE key = ?", key)
+		return err
+	})
+}
+
+// go-sqlite3's busy handler can remain inside C until its full timeout after a
+// context is cancelled. Settings operations use a short connection-local busy
+// interval when cancellation is possible, then restore the pool connection.
+func withSettingsConnection(ctx context.Context, db *sql.DB, operation func(*sql.Conn) error) (returnErr error) {
+	connection, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if closeErr := connection.Close(); closeErr != nil {
+			returnErr = errors.Join(returnErr, fmt.Errorf("close settings database connection: %w", closeErr))
+		}
+	}()
+	if ctx.Done() == nil {
+		return operation(connection)
+	}
+	var originalBusyTimeout int
+	if err := connection.QueryRowContext(ctx, "PRAGMA busy_timeout").Scan(&originalBusyTimeout); err != nil {
+		return err
+	}
+	if _, err := connection.ExecContext(ctx, "PRAGMA busy_timeout = "+strconv.Itoa(settingsCancellationBusyTimeoutMillis)); err != nil {
+		return err
+	}
+	operationErr := operation(connection)
+	_, restoreErr := connection.ExecContext(context.Background(), "PRAGMA busy_timeout = "+strconv.Itoa(originalBusyTimeout))
+	if contextErr := ctx.Err(); contextErr != nil && operationErr != nil {
+		operationErr = contextErr
+	}
+	if restoreErr != nil {
+		operationErr = errors.Join(operationErr, fmt.Errorf("restore SQLite busy timeout: %w", restoreErr))
+	}
+	return operationErr
 }

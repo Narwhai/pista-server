@@ -146,12 +146,6 @@ func TestGetOrCreateResizedFile(t *testing.T) {
 	// so we create the source in a temp dir and patch CacheDir via environment.
 	// Instead, we'll create a test that uses the actual CacheDir.
 	// For a unit test, let's test with a real file and clean up.
-	cacheDir := filepath.Join(tmpDir, "cache")
-	origCacheDir := CacheDir
-
-	// We can't reassign const, so let's just test the function directly
-	// by creating files in a temp directory and verifying behavior.
-
 	srcPath := createTestImage(t, tmpDir, "cover.jpg", 800, 600)
 
 	// Use a subdir as our cache.
@@ -178,12 +172,45 @@ func TestGetOrCreateResizedFile(t *testing.T) {
 		t.Error("expected different key after mtime change")
 	}
 
-	_ = cacheDir
-	_ = origCacheDir
+}
+
+func TestNewCacheCreatesExplicitDirectoryAndRejectsSymlink(t *testing.T) {
+	base := t.TempDir()
+	directory := filepath.Join(base, "nested", "artwork")
+	cache, err := NewCache(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cache.Dir() != directory {
+		t.Fatalf("cache directory = %q", cache.Dir())
+	}
+	info, err := os.Stat(directory)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("created cache directory: info=%v err=%v", info, err)
+	}
+	target := filepath.Join(base, "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "linked-cache")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewCache(link); err == nil {
+		t.Fatal("symlink cache directory was accepted")
+	}
 }
 
 func TestGetOrCreateResizedData(t *testing.T) {
 	tmpDir := t.TempDir()
+	cacheDir := filepath.Join(tmpDir, "cache")
+	if err := os.Mkdir(cacheDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := NewCache(cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	// Create a source "audio" file for cache keying.
 	audioPath := filepath.Join(tmpDir, "song.mp3")
@@ -205,7 +232,7 @@ func TestGetOrCreateResizedData(t *testing.T) {
 	imgData := buf.Bytes()
 
 	// First call should create the resized version.
-	result, err := GetOrCreateResizedData(imgData, audioPath, 100)
+	result, err := cache.GetOrCreateResizedData(imgData, audioPath, 100)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,7 +254,7 @@ func TestGetOrCreateResizedData(t *testing.T) {
 	}
 
 	// Second call should return cached data.
-	result2, err := GetOrCreateResizedData(imgData, audioPath, 100)
+	result2, err := cache.GetOrCreateResizedData(imgData, audioPath, 100)
 	if err != nil {
 		t.Fatal(err)
 	}

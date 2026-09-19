@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"strings"
 	"unicode"
 )
@@ -101,19 +102,23 @@ func DeriveArtistSortName(name string) string {
 // GetOrCreateArtistsFromString parses an artist string and creates/retrieves artist IDs
 // Returns array of artist IDs in the order they appear
 func GetOrCreateArtistsFromString(artistString string) ([]int, error) {
-	return GetOrCreateArtistsFromStringWithSort(artistString, "")
+	return GetOrCreateArtistsFromStringWithSortContext(context.Background(), artistString, "")
 }
 
 // GetOrCreateArtistsFromStringWithSort parses an artist string and creates/retrieves artist IDs
 // with optional sort name for single-artist cases. For multiple artists, derives sort names.
 // Returns array of artist IDs in the order they appear.
 func GetOrCreateArtistsFromStringWithSort(artistString string, sortName string) ([]int, error) {
+	return GetOrCreateArtistsFromStringWithSortContext(context.Background(), artistString, sortName)
+}
+
+func GetOrCreateArtistsFromStringWithSortContext(ctx context.Context, artistString string, sortName string) ([]int, error) {
 	artistNames := SplitArtistString(artistString)
 	var artistIDs []int
 
 	// If we have a single artist and a sort name is provided, use it
 	if len(artistNames) == 1 && sortName != "" {
-		id, err := GetOrCreateArtist(artistNames[0], sortName)
+		id, err := GetOrCreateArtistContext(ctx, artistNames[0], sortName)
 		if err != nil {
 			return nil, err
 		}
@@ -122,7 +127,7 @@ func GetOrCreateArtistsFromStringWithSort(artistString string, sortName string) 
 		// Multiple artists or no sort name provided - derive sort names for each
 		for _, name := range artistNames {
 			derivedSortName := DeriveArtistSortName(name)
-			id, err := GetOrCreateArtist(name, derivedSortName)
+			id, err := GetOrCreateArtistContext(ctx, name, derivedSortName)
 			if err != nil {
 				return nil, err
 			}

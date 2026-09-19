@@ -2,72 +2,173 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
+	"fmt"
 	"log"
+	"net"
 	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
 	"time"
 
 	"web-music-player/internal/analyzer"
-	"web-music-player/internal/api"
-	"web-music-player/internal/lastfm"
-	"web-music-player/internal/models"
-
-	"github.com/gin-gonic/gin"
+	"web-music-player/internal/app"
 )
 
+const (
+	draftCleanupInterval      = 24 * time.Hour
+	httpShutdownTimeout       = 10 * time.Second
+	readHeaderTimeout         = 5 * time.Second
+	idleTimeout               = 2 * time.Minute
+	backgroundTaskConcurrency = 4
+	runtimeShutdownWait       = 3 * httpShutdownTimeout
+	launcherFinalCleanupWait  = 30 * time.Second
+)
+
+type stringList []string
+
+func (values *stringList) String() string {
+	return strings.Join(*values, string(filepath.ListSeparator))
+}
+func (values *stringList) Set(value string) error {
+	if strings.TrimSpace(value) == "" {
+		return errors.New("library root cannot be empty")
+	}
+	*values = append(*values, value)
+	return nil
+}
+
 func main() {
-	// Initialize database
-	if err := models.InitDB(); err != nil {
-		log.Fatal("Failed to initialize database:", err)
+	if err := run(os.Args[1:]); err != nil {
+		log.Printf("server stopped: %v", err)
+		os.Exit(1)
+	}
+}
+
+func run(arguments []string) error {
+	flags := flag.NewFlagSet("server", flag.ContinueOnError)
+	listenAddress := environmentListenAddress()
+	dataDir := os.Getenv("WMP_DATA_DIR")
+	cacheDir := os.Getenv("WMP_CACHE_DIR")
+	legacyPathRoot := os.Getenv("WMP_LEGACY_PATH_ROOT")
+	libraryRoots := rootsFromEnvironment(os.Getenv("WMP_LIBRARY_ROOTS"))
+
+	flags.StringVar(&listenAddress, "listen", listenAddress, "HTTP listen address (or WMP_LISTEN_ADDR / PORT)")
+	flags.StringVar(&dataDir, "data-dir", dataDir, "absolute mutable data directory (or WMP_DATA_DIR)")
+	flags.StringVar(&cacheDir, "cache-dir", cacheDir, "absolute disposable cache directory (or WMP_CACHE_DIR)")
+	flags.StringVar(&legacyPathRoot, "legacy-path-root", legacyPathRoot, "original absolute working root for legacy relative paths")
+	flags.Var(&libraryRoots, "library-root", "absolute library root; repeat for multiple roots")
+	if err := flags.Parse(arguments); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return fmt.Errorf("unexpected positional arguments: %s", strings.Join(flags.Args(), " "))
+	}
+	if strings.TrimSpace(listenAddress) == "" {
+		return errors.New("listen address is required; set -listen, WMP_LISTEN_ADDR, or PORT")
 	}
 
-	// Run BPM schema migration (adds bpm/bpm_source columns if missing)
-	if err := analyzer.MigrateSchema(models.DB); err != nil {
-		log.Fatal("Failed to run BPM migration:", err)
+	// Bind first so an occupied address cannot trigger database migration or workers.
+	listener, err := net.Listen("tcp", listenAddress)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", listenAddress, err)
 	}
 
-	// Run models schema migration (adds play_count to songs, etc.)
-	if err := models.MigrateSchema(models.DB); err != nil {
-		log.Fatal("Failed to run models migration:", err)
+	signalContext, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+	logger := log.New(os.Stderr, "", log.LstdFlags)
+	runtime, err := app.Start(signalContext, app.Config{
+		DataDir:                   dataDir,
+		CacheDir:                  cacheDir,
+		LibraryRoots:              libraryRoots,
+		LegacyPathRoot:            legacyPathRoot,
+		AnalysisWorkers:           analyzer.DefaultWorkers(),
+		BackgroundTaskConcurrency: backgroundTaskConcurrency,
+		DraftCleanupInterval:      draftCleanupInterval,
+		HTTPShutdownTimeout:       httpShutdownTimeout,
+		ReadHeaderTimeout:         readHeaderTimeout,
+		IdleTimeout:               idleTimeout,
+		Logger:                    logger,
+	}, listener)
+	if err != nil {
+		return err
+	}
+	logger.Printf("server listening on %s", runtime.Addr())
+
+	wait := make(chan error, 1)
+	go func() { wait <- runtime.Wait() }()
+	select {
+	case err := <-wait:
+		return err
+	case <-signalContext.Done():
+		return shutdownAndWait(runtime, runtimeShutdownWait, launcherFinalCleanupWait)
+	}
+}
+
+type runtimeLifecycle interface {
+	Shutdown(context.Context) error
+	Wait() error
+}
+
+// shutdownAndWait gives callers a bounded first wait without confusing that
+// bound with cleanup completion. If cleanup is still cooperative, the launcher
+// waits once more; exhausting that final bound means the process will exit and
+// in-process cleanup cannot continue.
+func shutdownAndWait(runtime runtimeLifecycle, initialWait time.Duration, finalWait time.Duration) error {
+	if runtime == nil {
+		return errors.New("runtime lifecycle is required")
+	}
+	if initialWait <= 0 || finalWait <= 0 {
+		return errors.New("runtime shutdown waits must be positive")
+	}
+	shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), initialWait)
+	shutdownErr := runtime.Shutdown(shutdownContext)
+	cancelShutdown()
+	if !errors.Is(shutdownErr, context.DeadlineExceeded) && !errors.Is(shutdownErr, context.Canceled) {
+		return shutdownErr
 	}
 
-	if _, err := models.CleanupExpiredDraftQueues(); err != nil {
-		log.Fatal("Failed to clean up expired draft queues:", err)
+	completion := make(chan error, 1)
+	go func() {
+		completion <- runtime.Wait()
+	}()
+	finalTimer := time.NewTimer(finalWait)
+	defer finalTimer.Stop()
+	select {
+	case err := <-completion:
+		return err
+	case <-finalTimer.C:
+		return fmt.Errorf(
+			"launcher hard cleanup timeout after %s; process exit will stop unfinished in-process cleanup: %w",
+			finalWait,
+			context.DeadlineExceeded,
+		)
 	}
+}
 
-	r := gin.Default()
+func environmentListenAddress() string {
+	if address := strings.TrimSpace(os.Getenv("WMP_LISTEN_ADDR")); address != "" {
+		return address
+	}
+	if port := strings.TrimSpace(os.Getenv("PORT")); port != "" {
+		return net.JoinHostPort("", port)
+	}
+	return ""
+}
 
-	// CORS middleware
-	r.Use(func(c *gin.Context) {
-		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
-		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization")
-		if c.Request.Method == "OPTIONS" {
-			c.AbortWithStatus(204)
-			return
+func rootsFromEnvironment(value string) stringList {
+	if strings.TrimSpace(value) == "" {
+		return nil
+	}
+	parts := filepath.SplitList(value)
+	roots := make(stringList, 0, len(parts))
+	for _, part := range parts {
+		if strings.TrimSpace(part) != "" {
+			roots = append(roots, part)
 		}
-		c.Next()
-	})
-
-	api.RegisterRoutes(r)
-
-	// Background Last.fm scrobble queue worker
-	workerCtx, stopWorker := context.WithCancel(context.Background())
-	defer stopWorker()
-	lastfm.NewWorker().Start(workerCtx)
-	if err := models.StartDraftQueueCleanup(workerCtx, 24*time.Hour, func(err error) {
-		log.Printf("Draft queue cleanup failed: %v", err)
-	}); err != nil {
-		log.Fatal("Failed to start draft queue cleanup:", err)
 	}
-
-	// Serve frontend static files (later)
-	// r.Static("/", "./frontend/dist/frontend/browser")
-
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
-	}
-
-	log.Printf("Server starting on port %s", port)
-	r.Run(":" + port)
+	return roots
 }

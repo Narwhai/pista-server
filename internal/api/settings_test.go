@@ -5,8 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"strings"
+	"path/filepath"
 	"testing"
 
 	"web-music-player/internal/lastfm"
@@ -16,19 +15,24 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 )
 
-func setupSettingsTestDB(t *testing.T) func() {
+func setupSettingsTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-
-	dbPath := "test_api_settings_" + strings.ReplaceAll(t.Name(), "/", "_") + ".db"
-
-	var err error
-	models.DB, err = sql.Open("sqlite3", dbPath)
+	previousDB := models.DB
+	dbPath := filepath.Join(t.TempDir(), "settings.db")
+	db, err := sql.Open("sqlite3", dbPath)
 	if err != nil {
 		t.Fatalf("failed to open test db: %v", err)
 	}
+	models.DB = db
+	t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close settings test database: %v", err)
+		}
+		models.DB = previousDB
+	})
 
-	if _, err := models.DB.Exec(`
+	if _, err := db.Exec(`
 		CREATE TABLE settings (
 			key TEXT PRIMARY KEY,
 			value TEXT NOT NULL,
@@ -38,15 +42,11 @@ func setupSettingsTestDB(t *testing.T) func() {
 		t.Fatalf("failed to create settings table: %v", err)
 	}
 
-	return func() {
-		models.DB.Close()
-		os.Remove(dbPath)
-	}
+	return db
 }
 
 func TestGetSettingsMasksSensitiveKeys(t *testing.T) {
-	cleanup := setupSettingsTestDB(t)
-	defer cleanup()
+	db := setupSettingsTestDB(t)
 
 	for key, value := range map[string]string{
 		lastfm.SettingKeyAPIKey:     "public-api-key",
@@ -60,8 +60,9 @@ func TestGetSettingsMasksSensitiveKeys(t *testing.T) {
 	}
 
 	r := gin.New()
-	r.GET("/api/settings", getSettings)
-	r.GET("/api/settings/:key", getSetting)
+	server := &Server{db: db}
+	r.GET("/api/settings", server.getSettings)
+	r.GET("/api/settings/:key", server.getSetting)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/settings", nil)

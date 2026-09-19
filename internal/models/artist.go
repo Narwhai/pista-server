@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 )
@@ -48,13 +49,17 @@ type ArtistWithAlbums struct {
 
 // GetOrCreateArtist finds an existing artist or creates a new one
 func GetOrCreateArtist(name, sortName string) (int, error) {
+	return GetOrCreateArtistContext(context.Background(), name, sortName)
+}
+
+func GetOrCreateArtistContext(ctx context.Context, name, sortName string) (int, error) {
 	if name == "" {
 		return 0, fmt.Errorf("artist name cannot be empty")
 	}
 
 	// Try to find existing artist
 	var id int
-	err := DB.QueryRow("SELECT id FROM artists WHERE name = ?", name).Scan(&id)
+	err := DB.QueryRowContext(ctx, "SELECT id FROM artists WHERE name = ?", name).Scan(&id)
 	if err == nil {
 		return id, nil
 	}
@@ -67,7 +72,7 @@ func GetOrCreateArtist(name, sortName string) (int, error) {
 		sortName = name
 	}
 
-	result, err := DB.Exec(
+	result, err := DB.ExecContext(ctx,
 		"INSERT INTO artists (name, sort_name) VALUES (?, ?)",
 		name, sortName,
 	)

@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -22,6 +23,10 @@ type LabelSummary struct {
 
 // GetOrCreateLabel finds an existing label or creates a new one
 func GetOrCreateLabel(name string) (int, error) {
+	return GetOrCreateLabelContext(context.Background(), name)
+}
+
+func GetOrCreateLabelContext(ctx context.Context, name string) (int, error) {
 	if name == "" {
 		return 0, fmt.Errorf("label name cannot be empty")
 	}
@@ -30,7 +35,7 @@ func GetOrCreateLabel(name string) (int, error) {
 
 	// Try to find existing label
 	var id int
-	err := DB.QueryRow("SELECT id FROM labels WHERE name = ?", name).Scan(&id)
+	err := DB.QueryRowContext(ctx, "SELECT id FROM labels WHERE name = ?", name).Scan(&id)
 	if err == nil {
 		return id, nil
 	}
@@ -39,7 +44,7 @@ func GetOrCreateLabel(name string) (int, error) {
 	}
 
 	// Create new label
-	result, err := DB.Exec("INSERT INTO labels (name) VALUES (?)", name)
+	result, err := DB.ExecContext(ctx, "INSERT INTO labels (name) VALUES (?)", name)
 	if err != nil {
 		return 0, fmt.Errorf("failed to insert label: %w", err)
 	}
@@ -83,23 +88,29 @@ func GetLabelsByAlbumID(albumID int) ([]Label, error) {
 
 // InsertAlbumLabels inserts label relationships for an album
 func InsertAlbumLabels(albumID int, labelIDs []int) error {
-	// First, delete existing relationships for this album
-	_, err := DB.Exec("DELETE FROM album_labels WHERE album_id = ?", albumID)
+	return InsertAlbumLabelsContext(context.Background(), albumID, labelIDs)
+}
+
+func InsertAlbumLabelsContext(ctx context.Context, albumID int, labelIDs []int) error {
+	tx, err := DB.BeginTx(ctx, nil)
 	if err != nil {
+		return fmt.Errorf("begin album label update: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "DELETE FROM album_labels WHERE album_id = ?", albumID); err != nil {
 		return fmt.Errorf("failed to delete existing album labels: %w", err)
 	}
-
-	// Insert new relationships
-	for i, labelID := range labelIDs {
-		_, err := DB.Exec(
+	for position, labelID := range labelIDs {
+		if _, err := tx.ExecContext(ctx,
 			"INSERT INTO album_labels (album_id, label_id, position) VALUES (?, ?, ?)",
-			albumID, labelID, i,
-		)
-		if err != nil {
+			albumID, labelID, position,
+		); err != nil {
 			return fmt.Errorf("failed to insert album_label: %w", err)
 		}
 	}
-
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit album label update: %w", err)
+	}
 	return nil
 }
 
@@ -122,11 +133,15 @@ func ParseLabelString(labelString string) []string {
 
 // GetOrCreateLabelsFromString parses a label string and creates/retrieves label IDs
 func GetOrCreateLabelsFromString(labelString string) ([]int, error) {
+	return GetOrCreateLabelsFromStringContext(context.Background(), labelString)
+}
+
+func GetOrCreateLabelsFromStringContext(ctx context.Context, labelString string) ([]int, error) {
 	labelNames := ParseLabelString(labelString)
 	var labelIDs []int
 
 	for _, name := range labelNames {
-		id, err := GetOrCreateLabel(name)
+		id, err := GetOrCreateLabelContext(ctx, name)
 		if err != nil {
 			return nil, err
 		}

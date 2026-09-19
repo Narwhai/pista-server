@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 )
@@ -12,22 +11,8 @@ import (
 func setupDurationTestDB(t *testing.T) {
 	t.Helper()
 	t.Chdir(t.TempDir())
-	if err := os.Mkdir("data", 0o700); err != nil {
-		t.Fatal(err)
-	}
-	previousDB := DB
-	if err := InitDB(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := DB.Close(); err != nil {
-			t.Error(err)
-		}
-		DB = previousDB
-	})
-	if err := MigrateSchema(DB); err != nil {
-		t.Fatal(err)
-	}
+	cleanup := setupTestDB(t)
+	t.Cleanup(cleanup)
 }
 
 func insertDurationSong(t *testing.T, albumID, index int, duration *int) int {

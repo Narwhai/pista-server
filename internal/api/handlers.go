@@ -1,8 +1,9 @@
 package api
 
 import (
-	"fmt"
-	"log"
+	"context"
+	"database/sql"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 
 	"web-music-player/internal/analyzer"
 	"web-music-player/internal/artwork"
+	"web-music-player/internal/jobs"
 	"web-music-player/internal/models"
 	"web-music-player/internal/scanner"
 
@@ -31,7 +33,9 @@ type SongBPMUpdateRequest struct {
 	BPM *float64 `json:"bpm"`
 }
 
-func RegisterRoutes(r *gin.Engine) {
+var errSongBPMChanged = errors.New("song BPM changed while analysis was running")
+
+func (s *Server) RegisterRoutes(r *gin.Engine) {
 	api := r.Group("/api")
 	{
 		// Optional user-installed media tools
@@ -40,8 +44,8 @@ func RegisterRoutes(r *gin.Engine) {
 		// Song endpoints
 		api.GET("/songs", getSongs)
 		api.PATCH("/songs/:id/bpm", updateSongBPM)
-		api.POST("/songs/:id/bpm/analyze", analyzeSongBPM)
-		api.GET("/stream/:id", streamSong)
+		api.POST("/songs/:id/bpm/analyze", s.analyzeSongBPM)
+		api.GET("/stream/:id", s.streamSong)
 		api.GET("/search", searchSongs)
 
 		// Album endpoints
@@ -69,19 +73,19 @@ func RegisterRoutes(r *gin.Engine) {
 		api.GET("/languages/:lang/songs", getSongsByLanguage)
 
 		// Artwork endpoints
-		api.GET("/artwork/:id", getArtwork)
-		api.GET("/album-artwork", getAlbumArtwork)
-		api.GET("/album-artwork/:id", getAlbumArtworkByID)
+		api.GET("/artwork/:id", s.getArtwork)
+		api.GET("/album-artwork", s.getAlbumArtwork)
+		api.GET("/album-artwork/:id", s.getAlbumArtworkByID)
 
 		// Playlist endpoints
 		api.GET("/playlists", getPlaylists)
 		api.GET("/playlists/search", searchPlaylists)
 		api.GET("/playlists/:id", getPlaylistByID)
-		api.GET("/playlists/:id/cover", getPlaylistCover)
+		api.GET("/playlists/:id/cover", s.getPlaylistCover)
 		api.POST("/playlists", createPlaylist)
 		api.PATCH("/playlists/:id", renamePlaylist)
-		api.PUT("/playlists/:id/cover", uploadPlaylistCover)
-		api.DELETE("/playlists/:id", deletePlaylist)
+		api.PUT("/playlists/:id/cover", s.uploadPlaylistCover)
+		api.DELETE("/playlists/:id", s.deletePlaylist)
 		api.POST("/playlists/:id/items", addPlaylistItems)
 		api.DELETE("/playlists/:id/items/:song_id", removePlaylistItem)
 		api.PATCH("/playlists/:id/reorder", reorderPlaylist)
@@ -105,31 +109,34 @@ func RegisterRoutes(r *gin.Engine) {
 		api.PATCH("/queues/:id/playback-state", updateQueuePlaybackState)
 
 		// Filesystem browsing
-		api.GET("/browse", browseDirectories)
+		api.GET("/browse", s.browseDirectories)
 
 		// Settings endpoints
-		api.GET("/settings", getSettings)
-		api.PUT("/settings", putSettings)
-		api.GET("/settings/:key", getSetting)
-		api.PUT("/settings/:key", putSetting)
-		api.DELETE("/settings/:key", deleteSetting)
+		api.GET("/settings", s.getSettings)
+		api.PUT("/settings", s.putSettings)
+		api.GET("/settings/:key", s.getSetting)
+		api.PUT("/settings/:key", s.putSetting)
+		api.DELETE("/settings/:key", s.deleteSetting)
 
 		// Last.fm scrobbling endpoints
-		api.GET("/lastfm/status", getLastfmStatus)
-		api.GET("/lastfm/auth-url", getLastfmAuthURL)
-		api.POST("/lastfm/auth", postLastfmAuth)
-		api.DELETE("/lastfm/auth", deleteLastfmAuth)
-		api.POST("/lastfm/now-playing", postLastfmNowPlaying)
-		api.POST("/lastfm/scrobble", postLastfmScrobble)
+		api.GET("/lastfm/status", s.getLastfmStatus)
+		api.GET("/lastfm/auth-url", s.getLastfmAuthURL)
+		api.POST("/lastfm/auth", s.postLastfmAuth)
+		api.DELETE("/lastfm/auth", s.deleteLastfmAuth)
+		api.POST("/lastfm/now-playing", s.postLastfmNowPlaying)
+		api.POST("/lastfm/scrobble", s.postLastfmScrobble)
 
 		// Library management
-		api.POST("/scan", triggerScan)
+		api.POST("/scan", s.triggerScan)
 
 		// BPM analysis endpoints
-		api.GET("/songs/bpm", searchSongsByBPMRange)
-		api.POST("/bpm/analyze", triggerBPMAnalysis)
-		api.GET("/bpm/status", getBPMStatus)
-		api.GET("/bpm/distribution", getBPMDistribution)
+		api.GET("/songs/bpm", s.searchSongsByBPMRange)
+		api.POST("/bpm/analyze", s.triggerBPMAnalysis)
+		api.GET("/bpm/status", s.getBPMStatus)
+		api.GET("/bpm/distribution", s.getBPMDistribution)
+
+		// Runtime-owned background job status
+		api.GET("/jobs/:id", s.getJobStatus)
 
 		// Play history endpoints
 		api.POST("/play-history", recordPlay)
@@ -180,8 +187,8 @@ func updateSongBPM(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"id": id, "bpm": *req.BPM, "bpm_source": "manual"})
 }
 
-func analyzeSongBPM(c *gin.Context) {
-	if !aubioAvailable() {
+func (s *Server) analyzeSongBPM(c *gin.Context) {
+	if !s.aubioAvailable() {
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"error":   "aubio is not installed",
 			"install": "sudo pacman -S aubio (Arch) / sudo apt install aubio-tools (Debian/Ubuntu) / brew install aubio (macOS)",
@@ -195,59 +202,92 @@ func analyzeSongBPM(c *gin.Context) {
 		return
 	}
 
-	var path string
-	err = models.DB.QueryRow("SELECT path FROM songs WHERE id = ?", id).Scan(&path)
+	var storedPath string
+	var originalBPM sql.NullFloat64
+	var originalSource string
+	err = s.db.QueryRowContext(c.Request.Context(), `
+		SELECT path, bpm, COALESCE(bpm_source, '')
+		FROM songs
+		WHERE id = ?
+	`, id).Scan(&storedPath, &originalBPM, &originalSource)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "song not found"})
 		return
 	}
-
-	bpm, err := detectSongBPM(c.Request.Context(), path)
+	path, err := s.paths.ResolveStored(storedPath)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 		return
 	}
 
-	_, err = models.DB.Exec("UPDATE songs SET bpm = ?, bpm_source = 'aubio' WHERE id = ?", bpm, id)
+	var bpm float64
+	err = s.jobs.RunExclusiveAnalysis(c.Request.Context(), func(ctx context.Context) error {
+		var detectErr error
+		bpm, detectErr = s.detectSongBPM(ctx, path)
+		if detectErr != nil {
+			return detectErr
+		}
+		result, updateErr := s.db.ExecContext(ctx, `
+			UPDATE songs
+			SET bpm = ?, bpm_source = 'aubio'
+			WHERE id = ?
+				AND COALESCE(bpm_source, '') = ?
+				AND ((? = 0 AND bpm IS NULL) OR (? = 1 AND bpm = ?))
+		`, bpm, id, originalSource, originalBPM.Valid, originalBPM.Valid, originalBPM.Float64)
+		if updateErr != nil {
+			return updateErr
+		}
+		updated, updateErr := result.RowsAffected()
+		if updateErr != nil {
+			return updateErr
+		}
+		if updated != 1 {
+			return errSongBPMChanged
+		}
+		return nil
+	})
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		status := http.StatusInternalServerError
+		if errors.Is(err, jobs.ErrAnalysisActive) || errors.Is(err, jobs.ErrScanRunning) || errors.Is(err, errSongBPMChanged) {
+			status = http.StatusConflict
+		} else if errors.Is(err, jobs.ErrStopping) {
+			status = http.StatusServiceUnavailable
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
 		return
 	}
 
 	c.JSON(http.StatusOK, gin.H{"id": id, "bpm": bpm, "bpm_source": "aubio"})
 }
 
-func streamSong(c *gin.Context) {
-	idStr := c.Param("id")
-	id, err := strconv.Atoi(idStr)
+func (s *Server) streamSong(c *gin.Context) {
+	id, err := strconv.Atoi(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid ID"})
 		return
 	}
 
-	var path string
-	err = models.DB.QueryRow("SELECT path FROM songs WHERE id = ?", id).Scan(&path)
+	var storedPath string
+	err = s.db.QueryRowContext(c.Request.Context(), "SELECT path FROM songs WHERE id = ?", id).Scan(&storedPath)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Song not found"})
 		return
 	}
-
-	// Debug logging
-	cwd, _ := os.Getwd()
-	absPath, _ := filepath.Abs(path)
-	fmt.Printf("Streaming song ID: %d\nDB Path: %s\nCWD: %s\nAbs Path: %s\n", id, path, cwd, absPath)
-
-	if _, err := os.Stat(path); os.IsNotExist(err) {
-		fmt.Printf("File does not exist at path: %s\n", path)
-	} else {
-		fmt.Printf("File exists at path: %s\n", path)
+	path, err := s.paths.ResolveStored(storedPath)
+	if err != nil {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		return
+	}
+	if _, err := os.Stat(path); err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"error": "Song file not found"})
+		return
 	}
 
-	// ServeFile handles Range requests automatically
+	// Gin delegates to http.ServeFile, preserving byte-range behavior.
 	c.File(path)
 }
 
-func getArtwork(c *gin.Context) {
+func (s *Server) getArtwork(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
@@ -255,10 +295,15 @@ func getArtwork(c *gin.Context) {
 		return
 	}
 
-	var path string
-	err = models.DB.QueryRow("SELECT path FROM songs WHERE id = ?", id).Scan(&path)
+	var storedPath string
+	err = s.db.QueryRowContext(c.Request.Context(), "SELECT path FROM songs WHERE id = ?", id).Scan(&storedPath)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Song not found"})
+		return
+	}
+	path, err := s.paths.ResolveStored(storedPath)
+	if err != nil {
+		c.Status(http.StatusNotFound)
 		return
 	}
 
@@ -276,7 +321,7 @@ func getArtwork(c *gin.Context) {
 		// Embedded artwork found
 		picture := m.Picture()
 		if wantResize {
-			resized, err := artwork.GetOrCreateResizedData(picture.Data, path, targetSize)
+			resized, err := s.artwork.GetOrCreateResizedData(picture.Data, path, targetSize)
 			if err == nil {
 				c.Data(http.StatusOK, "image/jpeg", resized)
 				return
@@ -299,7 +344,7 @@ func getArtwork(c *gin.Context) {
 		for _, ext := range imageExts {
 			coverPath := filepath.Join(dir, name+strings.ToLower(ext))
 			if _, err := os.Stat(coverPath); err == nil {
-				serveFileWithOptionalResize(c, coverPath, targetSize, wantResize)
+				s.serveFileWithOptionalResize(c, coverPath, targetSize, wantResize)
 				return
 			}
 		}
@@ -312,7 +357,7 @@ func getArtwork(c *gin.Context) {
 			if !entry.IsDir() {
 				ext := strings.ToLower(filepath.Ext(entry.Name()))
 				if slices.Contains(imageExts, ext) {
-					serveFileWithOptionalResize(c, filepath.Join(dir, entry.Name()), targetSize, wantResize)
+					s.serveFileWithOptionalResize(c, filepath.Join(dir, entry.Name()), targetSize, wantResize)
 					return
 				}
 			}
@@ -322,7 +367,7 @@ func getArtwork(c *gin.Context) {
 	c.Status(http.StatusNotFound)
 }
 
-func getAlbumArtwork(c *gin.Context) {
+func (s *Server) getAlbumArtwork(c *gin.Context) {
 	albumArtist := c.Query("album_artist")
 	album := c.Query("album")
 
@@ -343,17 +388,22 @@ func getAlbumArtwork(c *gin.Context) {
 		WHERE al.name = ? AND a.name = ?
 		LIMIT 1
 	`
-	err := models.DB.QueryRow(query, album, albumArtist).Scan(&path)
+	err := s.db.QueryRowContext(c.Request.Context(), query, album, albumArtist).Scan(&path)
+	if err != nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	path, err = s.paths.ResolveStored(path)
 	if err != nil {
 		c.Status(http.StatusNotFound)
 		return
 	}
 
 	targetSize, wantResize := artwork.ParseSizeParam(c.Query("size"))
-	serveAlbumArtworkFromPath(c, path, targetSize, wantResize)
+	s.serveAlbumArtworkFromPath(c, path, targetSize, wantResize)
 }
 
-func getAlbumArtworkByID(c *gin.Context) {
+func (s *Server) getAlbumArtworkByID(c *gin.Context) {
 	idStr := c.Param("id")
 	id, err := strconv.Atoi(idStr)
 	if err != nil {
@@ -363,17 +413,22 @@ func getAlbumArtworkByID(c *gin.Context) {
 
 	// Find any song from this album to get the directory path
 	var path string
-	err = models.DB.QueryRow("SELECT path FROM songs WHERE album_id = ? LIMIT 1", id).Scan(&path)
+	err = s.db.QueryRowContext(c.Request.Context(), "SELECT path FROM songs WHERE album_id = ? LIMIT 1", id).Scan(&path)
+	if err != nil {
+		c.Status(http.StatusNotFound)
+		return
+	}
+	path, err = s.paths.ResolveStored(path)
 	if err != nil {
 		c.Status(http.StatusNotFound)
 		return
 	}
 
 	targetSize, wantResize := artwork.ParseSizeParam(c.Query("size"))
-	serveAlbumArtworkFromPath(c, path, targetSize, wantResize)
+	s.serveAlbumArtworkFromPath(c, path, targetSize, wantResize)
 }
 
-func serveAlbumArtworkFromPath(c *gin.Context, songPath string, targetSize int, wantResize bool) {
+func (s *Server) serveAlbumArtworkFromPath(c *gin.Context, songPath string, targetSize int, wantResize bool) {
 	dir := filepath.Dir(songPath)
 
 	// Preferred cover filenames (case-insensitive)
@@ -385,13 +440,13 @@ func serveAlbumArtworkFromPath(c *gin.Context, songPath string, targetSize int, 
 		for _, ext := range imageExts {
 			coverPath := filepath.Join(dir, name+ext)
 			if _, err := os.Stat(coverPath); err == nil {
-				serveFileWithOptionalResize(c, coverPath, targetSize, wantResize)
+				s.serveFileWithOptionalResize(c, coverPath, targetSize, wantResize)
 				return
 			}
 			// Try uppercase extension
 			coverPathUpper := filepath.Join(dir, name+strings.ToUpper(ext))
 			if _, err := os.Stat(coverPathUpper); err == nil {
-				serveFileWithOptionalResize(c, coverPathUpper, targetSize, wantResize)
+				s.serveFileWithOptionalResize(c, coverPathUpper, targetSize, wantResize)
 				return
 			}
 		}
@@ -404,7 +459,7 @@ func serveAlbumArtworkFromPath(c *gin.Context, songPath string, targetSize int, 
 			if !entry.IsDir() {
 				ext := strings.ToLower(filepath.Ext(entry.Name()))
 				if slices.Contains(imageExts, ext) {
-					serveFileWithOptionalResize(c, filepath.Join(dir, entry.Name()), targetSize, wantResize)
+					s.serveFileWithOptionalResize(c, filepath.Join(dir, entry.Name()), targetSize, wantResize)
 					return
 				}
 			}
@@ -419,7 +474,7 @@ func serveAlbumArtworkFromPath(c *gin.Context, songPath string, targetSize int, 
 		if err == nil && m.Picture() != nil {
 			picture := m.Picture()
 			if wantResize {
-				resized, err := artwork.GetOrCreateResizedData(picture.Data, songPath, targetSize)
+				resized, err := s.artwork.GetOrCreateResizedData(picture.Data, songPath, targetSize)
 				if err == nil {
 					c.Data(http.StatusOK, "image/jpeg", resized)
 					return
@@ -434,13 +489,13 @@ func serveAlbumArtworkFromPath(c *gin.Context, songPath string, targetSize int, 
 }
 
 // serveFileWithOptionalResize serves an image file, resizing it if requested.
-func serveFileWithOptionalResize(c *gin.Context, filePath string, targetSize int, wantResize bool) {
+func (s *Server) serveFileWithOptionalResize(c *gin.Context, filePath string, targetSize int, wantResize bool) {
 	if !wantResize {
 		c.File(filePath)
 		return
 	}
 
-	cachePath, err := artwork.GetOrCreateResizedFile(filePath, targetSize)
+	cachePath, err := s.artwork.GetOrCreateResizedFile(filePath, targetSize)
 	if err != nil {
 		// Fall back to the original file on resize error.
 		c.File(filePath)
@@ -451,69 +506,60 @@ func serveFileWithOptionalResize(c *gin.Context, filePath string, targetSize int
 	c.File(cachePath)
 }
 
-func triggerScan(c *gin.Context) {
+func (s *Server) triggerScan(c *gin.Context) {
 	var req ScanRequest
 	if err := c.BindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid request"})
 		return
 	}
 
-	// Validate mode
-	mode := scanner.ScanModeFull // default to full
+	mode := scanner.ScanModeFull
 	switch req.Mode {
 	case "quick":
 		mode = scanner.ScanModeQuick
-	case "full":
+	case "full", "":
 		mode = scanner.ScanModeFull
 	case "album":
 		mode = scanner.ScanModeAlbum
-		if req.AlbumID == 0 {
+		if req.AlbumID <= 0 {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "album_id is required for album mode"})
 			return
 		}
-	case "":
-		// default to full
 	default:
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid mode. Use 'quick', 'full', or 'album'"})
 		return
 	}
 
-	// For album mode, we don't need a path
+	options := scanner.ScanOptions{Mode: mode, AlbumID: req.AlbumID}
+	if mode != scanner.ScanModeAlbum {
+		if req.Path == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "path is required"})
+			return
+		}
+		path, err := s.paths.NormalizeScanRoot(req.Path)
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		options.Path = path
+	}
+
+	job, err := s.jobs.StartScan(options)
+	if err != nil {
+		status := http.StatusConflict
+		if errors.Is(err, jobs.ErrStopping) {
+			status = http.StatusServiceUnavailable
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+	response := gin.H{"message": "Scan started", "mode": string(mode), "job_id": job.ID}
 	if mode == scanner.ScanModeAlbum {
-		go func() {
-			opts := scanner.ScanOptions{
-				Mode:    mode,
-				AlbumID: req.AlbumID,
-			}
-			if err := scanner.ScanWithOptions(opts); err != nil {
-				log.Printf("Scan error: %v", err)
-			}
-			// Automatically run BPM analysis on songs missing BPM after scan
-			runPostScanBPMAnalysis()
-		}()
-		c.JSON(http.StatusOK, gin.H{"message": "Album rescan started", "album_id": req.AlbumID})
-		return
+		response["album_id"] = req.AlbumID
+	} else {
+		response["path"] = options.Path
 	}
-
-	// For other modes, path is required
-	if req.Path == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "path is required"})
-		return
-	}
-
-	go func() {
-		opts := scanner.ScanOptions{
-			Path: req.Path,
-			Mode: mode,
-		}
-		if err := scanner.ScanWithOptions(opts); err != nil {
-			log.Printf("Scan error: %v", err)
-		}
-		// Automatically run BPM analysis on songs missing BPM after scan
-		runPostScanBPMAnalysis()
-	}()
-
-	c.JSON(http.StatusOK, gin.H{"message": "Scan started", "mode": string(mode), "path": req.Path})
+	c.JSON(http.StatusOK, response)
 }
 
 func searchSongs(c *gin.Context) {
@@ -778,27 +824,7 @@ func getSongsByLanguage(c *gin.Context) {
 
 // --- BPM Analysis ---
 
-// runPostScanBPMAnalysis starts batch BPM analysis after a scan completes.
-// It is a no-op if aubio is not available or analysis is already running.
-func runPostScanBPMAnalysis() {
-	if !aubioAvailable() {
-		log.Printf("Post-scan BPM analysis: skipped (aubio not available)")
-		return
-	}
-	if bpmProgress.Analyzing {
-		log.Printf("Post-scan BPM analysis: skipped (already in progress)")
-		return
-	}
-	log.Printf("Post-scan BPM analysis: starting automatic analysis")
-	analyzer.AnalyzeBatch(models.DB, analyzer.DefaultWorkers(), bpmProgress)
-}
-
-// bpmProgress is the global progress tracker for background BPM analysis.
-var bpmProgress = &analyzer.AnalysisProgress{}
-var aubioAvailable = analyzer.IsAubioAvailable
-var detectSongBPM = analyzer.DetectBPMWithAubioContext
-
-func searchSongsByBPMRange(c *gin.Context) {
+func (s *Server) searchSongsByBPMRange(c *gin.Context) {
 	minStr := c.Query("min")
 	maxStr := c.Query("max")
 
@@ -811,7 +837,7 @@ func searchSongsByBPMRange(c *gin.Context) {
 		maxBPM = 999
 	}
 
-	songs, err := analyzer.GetSongsByBPMRange(models.DB, minBPM, maxBPM)
+	songs, err := analyzer.GetSongsByBPMRange(s.db, minBPM, maxBPM)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -820,8 +846,8 @@ func searchSongsByBPMRange(c *gin.Context) {
 	c.JSON(http.StatusOK, songs)
 }
 
-func triggerBPMAnalysis(c *gin.Context) {
-	if !aubioAvailable() {
+func (s *Server) triggerBPMAnalysis(c *gin.Context) {
+	if !s.aubioAvailable() {
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"error":   "aubio is not installed",
 			"install": "sudo pacman -S aubio (Arch) / sudo apt install aubio-tools (Debian/Ubuntu) / brew install aubio (macOS)",
@@ -829,27 +855,37 @@ func triggerBPMAnalysis(c *gin.Context) {
 		return
 	}
 
-	if bpmProgress.Analyzing {
-		snap := bpmProgress.Snapshot()
+	if s.jobs.IsAnalysisRunning() {
+		progress := s.jobs.AnalysisProgress()
 		c.JSON(http.StatusConflict, gin.H{
 			"error":    "BPM analysis already in progress",
-			"analyzed": snap.Analyzed,
-			"pending":  snap.Pending,
+			"analyzed": progress.Analyzed,
+			"pending":  progress.Pending,
 		})
 		return
 	}
 
-	go analyzer.AnalyzeBatch(models.DB, analyzer.DefaultWorkers(), bpmProgress)
-	c.JSON(http.StatusOK, gin.H{"message": "BPM analysis started"})
+	job, err := s.jobs.StartAnalysis()
+	if err != nil {
+		status := http.StatusConflict
+		if errors.Is(err, jobs.ErrStopping) {
+			status = http.StatusServiceUnavailable
+		}
+		c.JSON(status, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"message": "BPM analysis started", "job_id": job.ID})
 }
 
-func getBPMStatus(c *gin.Context) {
-	stats, err := analyzer.GetBPMStatus(models.DB)
+func (s *Server) getBPMStatus(c *gin.Context) {
+	stats, err := analyzer.GetBPMStatus(s.db)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
+	running := s.jobs.IsAnalysisRunning()
+	progress := s.jobs.AnalysisProgress()
 	result := gin.H{
 		"total":           stats["total"],
 		"analyzed":        stats["analyzed"],
@@ -857,29 +893,41 @@ func getBPMStatus(c *gin.Context) {
 		"from_tags":       stats["from_tags"],
 		"from_aubio":      stats["from_aubio"],
 		"manual":          stats["manual"],
-		"analyzing":       bpmProgress.Analyzing,
-		"aubio_available": aubioAvailable(),
+		"analyzing":       running,
+		"aubio_available": s.aubioAvailable(),
 	}
 
-	// Include live progress if analysis is running
-	if bpmProgress.Analyzing {
-		snap := bpmProgress.Snapshot()
-		result["progress_analyzed"] = snap.Analyzed
-		result["progress_pending"] = snap.Pending
-		result["progress_failed"] = snap.Failed
+	if running {
+		result["progress_analyzed"] = progress.Analyzed
+		result["progress_pending"] = progress.Pending
+		result["progress_failed"] = progress.Failed
 	}
 
 	c.JSON(http.StatusOK, result)
 }
 
-func getBPMDistribution(c *gin.Context) {
-	distribution, err := analyzer.GetBPMDistribution(models.DB)
+func (s *Server) getBPMDistribution(c *gin.Context) {
+	distribution, err := analyzer.GetBPMDistribution(s.db)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
 	c.JSON(http.StatusOK, distribution)
+}
+
+func (s *Server) getJobStatus(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid job id"})
+		return
+	}
+	snapshot, exists := s.jobs.Snapshot(id)
+	if !exists {
+		c.JSON(http.StatusNotFound, gin.H{"error": "job not found"})
+		return
+	}
+	c.JSON(http.StatusOK, snapshot)
 }
 
 // ─── Play History ────────────────────────────────────────────────────────────

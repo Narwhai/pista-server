@@ -1,43 +1,34 @@
 package models
 
 import (
-	"database/sql"
-	"os"
+	"context"
+	"path/filepath"
 	"testing"
 	"time"
-
-	_ "github.com/mattn/go-sqlite3"
 )
 
 func setupTestDB(t *testing.T) func() {
 	t.Helper()
 
-	dbPath := "test_music_" + t.Name() + ".db"
-
+	dbPath := filepath.Join(t.TempDir(), "music.db")
+	previousDB := DB
 	var err error
-	DB, err = sql.Open("sqlite3", dbPath)
+	DB, err = OpenDatabase(context.Background(), dbPath)
 	if err != nil {
 		t.Fatalf("failed to open test DB: %v", err)
 	}
-
-	_, err = DB.Exec("PRAGMA foreign_keys = ON")
-	if err != nil {
-		t.Fatalf("failed to enable foreign keys: %v", err)
-	}
-
-	if err := createJunctionTableSchema(); err != nil {
-		t.Fatalf("failed to create schema: %v", err)
-	}
-
-	// Mirror main.go: incremental migrations add columns (e.g. play_count)
-	// that songSelectColumns depends on.
-	if err := MigrateSchema(DB); err != nil {
-		t.Fatalf("failed to migrate schema: %v", err)
+	if err := InitializeSchema(context.Background(), DB); err != nil {
+		closeErr := DB.Close()
+		DB = previousDB
+		t.Fatalf("failed to migrate schema: %v; close test database: %v", err, closeErr)
 	}
 
 	return func() {
-		DB.Close()
-		os.Remove(dbPath)
+		if err := DB.Close(); err != nil {
+			t.Errorf("close model test database: %v", err)
+		}
+		DB = previousDB
+		resetPlaylistUndoStore()
 	}
 }
 
@@ -52,7 +43,10 @@ func insertTestSong(t *testing.T, path, title string, albumID, trackNum, duratio
 	if err != nil {
 		t.Fatalf("failed to insert song: %v", err)
 	}
-	id, _ := result.LastInsertId()
+	id, err := result.LastInsertId()
+	if err != nil {
+		t.Fatalf("read inserted test song id: %v", err)
+	}
 	return int(id)
 }
 

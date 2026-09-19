@@ -24,23 +24,11 @@ type browseResponse struct {
 
 // GET /api/browse?path=... — list subdirectories at the given path.
 // If no path is given, returns the user's home directory contents.
-func browseDirectories(c *gin.Context) {
+func (s *Server) browseDirectories(c *gin.Context) {
 	requestedPath := c.Query("path")
-
-	// Default to user home directory
-	if requestedPath == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": "Cannot determine home directory"})
-			return
-		}
-		requestedPath = home
-	}
-
-	// Clean and resolve the path
-	absPath, err := filepath.Abs(requestedPath)
+	absPath, err := s.paths.ResolveBrowseDirectory(requestedPath)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid path"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 
@@ -60,11 +48,7 @@ func browseDirectories(c *gin.Context) {
 	}
 
 	// Compute parent
-	parent := filepath.Dir(absPath)
-	if parent == absPath {
-		// We're at a root — no parent
-		parent = ""
-	}
+	parent := s.paths.Parent(absPath)
 
 	// Read directory entries
 	entries, err := os.ReadDir(absPath)

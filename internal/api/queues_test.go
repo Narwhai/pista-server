@@ -2,10 +2,11 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"path/filepath"
 	"testing"
 
 	"web-music-player/internal/models"
@@ -16,14 +17,10 @@ import (
 func setupQueueAPITestDB(t *testing.T) func() {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	t.Chdir(t.TempDir())
-	if err := os.MkdirAll("data", 0o755); err != nil {
-		t.Fatalf("create test data directory: %v", err)
-	}
-	if err := models.InitDB(); err != nil {
-		t.Fatalf("initialize queue api test database: %v", err)
-	}
-	if err := models.InitDB(); err != nil {
+	previousDB := models.DB
+	var err error
+	models.DB, err = models.OpenDatabase(context.Background(), filepath.Join(t.TempDir(), "queue-api.db"))
+	if err != nil {
 		t.Fatalf("initialize queue api test database: %v", err)
 	}
 	var foreignKeysEnabled int
@@ -33,13 +30,14 @@ func setupQueueAPITestDB(t *testing.T) func() {
 	if foreignKeysEnabled != 1 {
 		t.Fatalf("foreign keys = %d, want 1", foreignKeysEnabled)
 	}
-	if err := models.MigrateSchema(models.DB); err != nil {
+	if err := models.InitializeSchema(context.Background(), models.DB); err != nil {
 		t.Fatalf("migrate queue api test database: %v", err)
 	}
 	return func() {
 		if err := models.DB.Close(); err != nil {
 			t.Errorf("close queue api test database: %v", err)
 		}
+		models.DB = previousDB
 	}
 }
 
@@ -82,7 +80,7 @@ func TestQueueEndpointsCreateAndEnforceRevision(t *testing.T) {
 
 	songID := insertQueueAPITestSong(t)
 	router := gin.New()
-	RegisterRoutes(router)
+	newTestAPIServer(t).RegisterRoutes(router)
 
 	response := queueAPIRequest(t, router, http.MethodPost, "/api/queues/drafts", `{"song_ids":[`+itoa(songID)+`]}`)
 	if response.Code != http.StatusCreated {
@@ -123,7 +121,7 @@ func TestQueueItemsNextRejectsAnEmptyQueue(t *testing.T) {
 
 	songID := insertQueueAPITestSong(t)
 	router := gin.New()
-	RegisterRoutes(router)
+	newTestAPIServer(t).RegisterRoutes(router)
 
 	response := queueAPIRequest(t, router, http.MethodPost, "/api/queues", `{"name":"Empty"}`)
 	if response.Code != http.StatusCreated {

@@ -1,10 +1,12 @@
 package lastfm
 
 import (
+	"context"
 	"database/sql"
 	"errors"
-	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,13 +18,21 @@ import (
 func setupTestDB(t *testing.T) {
 	t.Helper()
 
-	dbPath := "test_lastfm_" + strings.ReplaceAll(t.Name(), "/", "_") + ".db"
+	dbPath := filepath.Join(t.TempDir(), "lastfm.db")
+	previousDB := models.DB
 
 	var err error
-	models.DB, err = sql.Open("sqlite3", dbPath)
+	models.DB, err = sql.Open("sqlite3", dbPath+"?_busy_timeout=5000")
 	if err != nil {
 		t.Fatalf("failed to open test db: %v", err)
 	}
+	testDB := models.DB
+	t.Cleanup(func() {
+		if err := testDB.Close(); err != nil {
+			t.Errorf("close Last.fm test database: %v", err)
+		}
+		models.DB = previousDB
+	})
 
 	// Minimal schema: only what the lastfm package reads or writes.
 	_, err = models.DB.Exec(`
@@ -64,10 +74,6 @@ func setupTestDB(t *testing.T) {
 		t.Fatalf("failed to create schema: %v", err)
 	}
 
-	t.Cleanup(func() {
-		models.DB.Close()
-		os.Remove(dbPath)
-	})
 }
 
 func testSong() models.Song {
@@ -105,7 +111,7 @@ func linkAlbumArtist(t *testing.T, albumID int, name string, position int) {
 	}
 }
 
-func queueCount(t *testing.T, where string, args ...any) int {
+func queueCount(t *testing.T, where string, args ...interface{}) int {
 	t.Helper()
 	var n int
 	if err := models.DB.QueryRow("SELECT COUNT(*) FROM scrobble_queue "+where, args...).Scan(&n); err != nil {
@@ -172,12 +178,17 @@ type fakeScrobbler struct {
 	calls    [][]TrackPayload
 	outcomes []ScrobbleOutcome
 	err      error
+	called   chan struct{}
+	callOnce sync.Once
 }
 
-func (f *fakeScrobbler) UpdateNowPlaying(TrackPayload) error { return nil }
+func (f *fakeScrobbler) UpdateNowPlaying(context.Context, TrackPayload) error { return nil }
 
-func (f *fakeScrobbler) ScrobbleBatch(payloads []TrackPayload) ([]ScrobbleOutcome, error) {
+func (f *fakeScrobbler) ScrobbleBatch(_ context.Context, payloads []TrackPayload) ([]ScrobbleOutcome, error) {
 	f.calls = append(f.calls, payloads)
+	if f.called != nil {
+		f.callOnce.Do(func() { close(f.called) })
+	}
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -186,8 +197,10 @@ func (f *fakeScrobbler) ScrobbleBatch(payloads []TrackPayload) ([]ScrobbleOutcom
 
 func workerWith(fake Scrobbler, now time.Time) *Worker {
 	return &Worker{
-		scrobblerFor: func(Config) (Scrobbler, error) { return fake, nil },
-		now:          func() time.Time { return now },
+		db:              models.DB,
+		scrobblerFor:    func(Config) (Scrobbler, error) { return fake, nil },
+		now:             func() time.Time { return now },
+		pollingInterval: pollInterval,
 	}
 }
 
@@ -478,5 +491,174 @@ func TestUnknownDurationRefusesLastfmSubmission(t *testing.T) {
 	}
 	if n := queueCount(t, ""); n != 0 {
 		t.Fatalf("unknown tracks queued %d scrobbles", n)
+	}
+}
+
+func TestDrainCancellationInterruptsLockedDatabaseUpdate(t *testing.T) {
+	setupTestDB(t)
+	setActiveConfig(t)
+	now := time.Now().Truncate(time.Second)
+	insertPendingEntry(t, 1, now.Add(-time.Hour), now.Add(-time.Hour))
+
+	var sequence int
+	var databaseName string
+	var databasePath string
+	if err := models.DB.QueryRow("PRAGMA database_list").Scan(&sequence, &databaseName, &databasePath); err != nil {
+		t.Fatalf("read Last.fm test database path: %v", err)
+	}
+	locker, err := sql.Open("sqlite3", databasePath+"?_busy_timeout=5000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := locker.Close(); err != nil {
+			t.Errorf("close Last.fm lock database: %v", err)
+		}
+	})
+	lockTransaction, err := locker.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lockTransaction.Exec("UPDATE settings SET value = value WHERE key = ?", SettingKeyAPIKey); err != nil {
+		_ = lockTransaction.Rollback()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := lockTransaction.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			t.Errorf("roll back Last.fm lock transaction: %v", err)
+		}
+	})
+
+	fake := &fakeScrobbler{
+		outcomes: []ScrobbleOutcome{{}},
+		called:   make(chan struct{}),
+	}
+	worker := workerWith(fake, now)
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() { result <- worker.DrainContext(ctx) }()
+	select {
+	case <-fake.called:
+	case <-time.After(time.Second):
+		cancel()
+		t.Fatal("worker did not reach the locked queue update")
+	}
+	time.Sleep(25 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("locked drain error = %v, want context cancellation", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("locked Last.fm drain did not stop promptly after cancellation")
+	}
+}
+
+func TestDrainCancellationInterruptsLockedSettingsQuery(t *testing.T) {
+	setupTestDB(t)
+	setActiveConfig(t)
+	var sequence int
+	var databaseName string
+	var databasePath string
+	if err := models.DB.QueryRow("PRAGMA database_list").Scan(&sequence, &databaseName, &databasePath); err != nil {
+		t.Fatal(err)
+	}
+	locker, err := sql.Open("sqlite3", databasePath+"?_busy_timeout=5000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockConnection, err := locker.Conn(context.Background())
+	if err != nil {
+		_ = locker.Close()
+		t.Fatal(err)
+	}
+	if _, err := lockConnection.ExecContext(context.Background(), "BEGIN EXCLUSIVE"); err != nil {
+		_ = lockConnection.Close()
+		_ = locker.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := lockConnection.ExecContext(context.Background(), "ROLLBACK"); err != nil {
+			t.Errorf("roll back exclusive Last.fm lock: %v", err)
+		}
+		if err := lockConnection.Close(); err != nil {
+			t.Errorf("close exclusive Last.fm lock connection: %v", err)
+		}
+		if err := locker.Close(); err != nil {
+			t.Errorf("close exclusive Last.fm lock database: %v", err)
+		}
+	})
+
+	worker := workerWith(&fakeScrobbler{}, time.Now())
+	ctx, cancel := context.WithCancel(context.Background())
+	result := make(chan error, 1)
+	go func() { result <- worker.DrainContext(ctx) }()
+	time.Sleep(25 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("locked settings query error = %v, want context cancellation", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("locked settings query did not stop promptly after cancellation")
+	}
+}
+
+func TestWorkerRunJoinsAfterLockedDrainCancellation(t *testing.T) {
+	setupTestDB(t)
+	setActiveConfig(t)
+	now := time.Now().Truncate(time.Second)
+	insertPendingEntry(t, 1, now.Add(-time.Hour), now.Add(-time.Hour))
+	var sequence int
+	var databaseName string
+	var databasePath string
+	if err := models.DB.QueryRow("PRAGMA database_list").Scan(&sequence, &databaseName, &databasePath); err != nil {
+		t.Fatal(err)
+	}
+	locker, err := sql.Open("sqlite3", databasePath+"?_busy_timeout=5000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lockTransaction, err := locker.Begin()
+	if err != nil {
+		_ = locker.Close()
+		t.Fatal(err)
+	}
+	if _, err := lockTransaction.Exec("UPDATE settings SET value = value WHERE key = ?", SettingKeyAPIKey); err != nil {
+		_ = lockTransaction.Rollback()
+		_ = locker.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := lockTransaction.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			t.Errorf("roll back worker lock transaction: %v", err)
+		}
+		if err := locker.Close(); err != nil {
+			t.Errorf("close worker lock database: %v", err)
+		}
+	})
+
+	fake := &fakeScrobbler{outcomes: []ScrobbleOutcome{{}}, called: make(chan struct{})}
+	worker := workerWith(fake, now)
+	worker.pollingInterval = time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- worker.Run(ctx) }()
+	select {
+	case <-fake.called:
+	case <-time.After(time.Second):
+		cancel()
+		t.Fatal("worker did not begin the locked drain")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("worker run error = %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("worker owner could not join after cancellation")
 	}
 }

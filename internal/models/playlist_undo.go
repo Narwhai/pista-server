@@ -29,3 +29,9 @@ func popPlaylistUndoSnapshot(playlistID int) ([]int, bool) {
 	delete(playlistUndoStore.state, playlistID)
 	return ids, true
 }
+
+func resetPlaylistUndoStore() {
+	playlistUndoStore.mu.Lock()
+	defer playlistUndoStore.mu.Unlock()
+	playlistUndoStore.state = map[int][]int{}
+}

@@ -6,12 +6,11 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
-	"web-music-player/internal/analyzer"
 	"web-music-player/internal/models"
 
 	"github.com/gin-gonic/gin"
@@ -22,7 +21,8 @@ func setupBPMAPITestDB(t *testing.T) func() {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 
-	dbPath := "test_api_bpm_" + strings.ReplaceAll(t.Name(), "/", "_") + ".db"
+	dbPath := filepath.Join(t.TempDir(), "api-bpm.db")
+	previousDB := models.DB
 
 	var err error
 	models.DB, err = sql.Open("sqlite3", dbPath)
@@ -41,18 +41,16 @@ func setupBPMAPITestDB(t *testing.T) func() {
 		)
 	`)
 	if err != nil {
-		t.Fatalf("failed to create songs table: %v", err)
+		closeErr := models.DB.Close()
+		models.DB = previousDB
+		t.Fatalf("failed to create songs table: %v; close test database: %v", err, closeErr)
 	}
 
-	bpmProgress = &analyzer.AnalysisProgress{}
-	aubioAvailable = analyzer.IsAubioAvailable
-	detectSongBPM = analyzer.DetectBPMWithAubioContext
-
 	return func() {
-		aubioAvailable = analyzer.IsAubioAvailable
-		detectSongBPM = analyzer.DetectBPMWithAubioContext
-		_ = models.DB.Close()
-		_ = os.Remove(dbPath)
+		if err := models.DB.Close(); err != nil {
+			t.Errorf("close BPM API test database: %v", err)
+		}
+		models.DB = previousDB
 	}
 }
 
@@ -65,14 +63,11 @@ func insertTestBPMSong(t *testing.T, path, title string, bpm *float64, source *s
 	if err != nil {
 		t.Fatalf("failed to insert song: %v", err)
 	}
-	id, _ := result.LastInsertId()
+	id, err := result.LastInsertId()
+	if err != nil {
+		t.Fatalf("read inserted BPM song id: %v", err)
+	}
 	return int(id)
-}
-
-func testRouter() *gin.Engine {
-	r := gin.New()
-	RegisterRoutes(r)
-	return r
 }
 
 func TestSearchSongsByBPMRangeEndpoint(t *testing.T) {
@@ -88,7 +83,7 @@ func TestSearchSongsByBPMRangeEndpoint(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/songs/bpm?min=100&max=130", nil)
 	w := httptest.NewRecorder()
-	testRouter().ServeHTTP(w, req)
+	testRouter(t).ServeHTTP(w, req)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
@@ -108,7 +103,7 @@ func TestUpdateSongBPMEndpoint(t *testing.T) {
 	defer cleanup()
 
 	songID := insertTestBPMSong(t, "/manual.mp3", "Manual", nil, nil)
-	r := testRouter()
+	r := testRouter(t)
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPatch, "/api/songs/"+itoa(songID)+"/bpm", strings.NewReader(`{"bpm":123.4}`))
@@ -150,10 +145,12 @@ func TestAnalyzeSongBPMEndpoint(t *testing.T) {
 	cleanup := setupBPMAPITestDB(t)
 	defer cleanup()
 
-	songID := insertTestBPMSong(t, "/analyze.mp3", "Analyze", nil, nil)
-	aubioAvailable = func() bool { return true }
-	detectSongBPM = func(_ context.Context, path string) (float64, error) {
-		if path != "/analyze.mp3" {
+	server := newTestAPIServer(t)
+	analyzePath := filepath.Join(server.paths.Roots()[0], "analyze.mp3")
+	songID := insertTestBPMSong(t, analyzePath, "Analyze", nil, nil)
+	server.aubioAvailable = func() bool { return true }
+	server.detectSongBPM = func(_ context.Context, path string) (float64, error) {
+		if path != analyzePath {
 			t.Fatalf("unexpected path %q", path)
 		}
 		return 101.7, nil
@@ -162,7 +159,9 @@ func TestAnalyzeSongBPMEndpoint(t *testing.T) {
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/songs/"+itoa(songID)+"/bpm/analyze", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
-	testRouter().ServeHTTP(w, req)
+	router := gin.New()
+	server.RegisterRoutes(router)
+	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
 	}
@@ -180,6 +179,38 @@ func TestAnalyzeSongBPMEndpoint(t *testing.T) {
 	}
 }
 
+func TestAnalyzeSongBPMDoesNotOverwriteConcurrentManualUpdate(t *testing.T) {
+	cleanup := setupBPMAPITestDB(t)
+	defer cleanup()
+
+	server := newTestAPIServer(t)
+	analyzePath := filepath.Join(server.paths.Roots()[0], "analyze.mp3")
+	songID := insertTestBPMSong(t, analyzePath, "Analyze", nil, nil)
+	server.aubioAvailable = func() bool { return true }
+	server.detectSongBPM = func(context.Context, string) (float64, error) {
+		if _, err := models.DB.Exec("UPDATE songs SET bpm = 130, bpm_source = 'manual' WHERE id = ?", songID); err != nil {
+			t.Fatal(err)
+		}
+		return 101.7, nil
+	}
+	router := gin.New()
+	server.RegisterRoutes(router)
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/songs/"+itoa(songID)+"/bpm/analyze", nil)
+	router.ServeHTTP(response, request)
+	if response.Code != http.StatusConflict {
+		t.Fatalf("status = %d: %s", response.Code, response.Body.String())
+	}
+	var bpm float64
+	var source string
+	if err := models.DB.QueryRow("SELECT bpm, bpm_source FROM songs WHERE id = ?", songID).Scan(&bpm, &source); err != nil {
+		t.Fatal(err)
+	}
+	if bpm != 130 || source != "manual" {
+		t.Fatalf("BPM = %v from %q", bpm, source)
+	}
+}
+
 func TestGetBPMStatusEndpoint(t *testing.T) {
 	cleanup := setupBPMAPITestDB(t)
 	defer cleanup()
@@ -194,7 +225,7 @@ func TestGetBPMStatusEndpoint(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/bpm/status", nil)
-	testRouter().ServeHTTP(w, req)
+	testRouter(t).ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
 	}
@@ -219,7 +250,7 @@ func TestGetBPMDistributionEndpoint(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodGet, "/api/bpm/distribution", nil)
-	testRouter().ServeHTTP(w, req)
+	testRouter(t).ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
 	}
@@ -237,12 +268,15 @@ func TestTriggerBPMAnalysisUnavailableEndpoint(t *testing.T) {
 	cleanup := setupBPMAPITestDB(t)
 	defer cleanup()
 
-	aubioAvailable = func() bool { return false }
+	server := newTestAPIServer(t)
+	server.aubioAvailable = func() bool { return false }
 
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/api/bpm/analyze", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
-	testRouter().ServeHTTP(w, req)
+	router := gin.New()
+	server.RegisterRoutes(router)
+	router.ServeHTTP(w, req)
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 when aubio unavailable, got %d: %s", w.Code, w.Body.String())
 	}

@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -222,21 +223,7 @@ func scanSongRow(scanner interface{ Scan(...any) error }) (Song, error) {
 // GetSongByID retrieves a single song with all its relations.
 // Returns nil without error when the song does not exist.
 func GetSongByID(id int) (*Song, error) {
-	query := `
-		SELECT ` + songSelectColumns + `
-		FROM songs s
-		INNER JOIN albums al ON s.album_id = al.id
-		WHERE s.id = ?
-	`
-	song, err := scanSongRow(DB.QueryRow(query, id))
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	populateSongRelations(&song)
-	return &song, nil
+	return GetSongByIDContext(context.Background(), DB, id)
 }
 
 // populateSongRelations loads all junction-table relations for a song.
@@ -443,46 +430,28 @@ func GetEngineersBySongID(songID int) ([]Artist, error) {
 
 // InsertSongProducers inserts producer relationships into the song_producers junction table
 func InsertSongProducers(songID int, producerIDs []int) error {
-	// First, delete existing relationships for this song
-	_, err := DB.Exec("DELETE FROM song_producers WHERE song_id = ?", songID)
-	if err != nil {
-		return fmt.Errorf("failed to delete existing producers: %w", err)
-	}
+	return InsertSongProducersContext(context.Background(), songID, producerIDs)
+}
 
-	// Insert new relationships
-	for i, producerID := range producerIDs {
-		_, err := DB.Exec(
-			"INSERT INTO song_producers (song_id, artist_id, position) VALUES (?, ?, ?)",
-			songID, producerID, i,
-		)
-		if err != nil {
-			return fmt.Errorf("failed to insert producer %d: %w", producerID, err)
-		}
-	}
+func InsertSongProducersContext(ctx context.Context, songID int, producerIDs []int) error {
+	return replaceSongArtistCredits(ctx, "song_producers", "producer", songID, producerIDs)
+}
 
-	return nil
+func InsertSongProducersTxContext(ctx context.Context, tx *sql.Tx, songID int, producerIDs []int) error {
+	return replaceSongArtistCreditsTx(ctx, tx, "song_producers", "producer", songID, producerIDs)
 }
 
 // InsertSongEngineers inserts engineer relationships into the song_engineers junction table
 func InsertSongEngineers(songID int, engineerIDs []int) error {
-	// First, delete existing relationships for this song
-	_, err := DB.Exec("DELETE FROM song_engineers WHERE song_id = ?", songID)
-	if err != nil {
-		return fmt.Errorf("failed to delete existing engineers: %w", err)
-	}
+	return InsertSongEngineersContext(context.Background(), songID, engineerIDs)
+}
 
-	// Insert new relationships
-	for i, engineerID := range engineerIDs {
-		_, err := DB.Exec(
-			"INSERT INTO song_engineers (song_id, artist_id, position) VALUES (?, ?, ?)",
-			songID, engineerID, i,
-		)
-		if err != nil {
-			return fmt.Errorf("failed to insert engineer %d: %w", engineerID, err)
-		}
-	}
+func InsertSongEngineersContext(ctx context.Context, songID int, engineerIDs []int) error {
+	return replaceSongArtistCredits(ctx, "song_engineers", "engineer", songID, engineerIDs)
+}
 
-	return nil
+func InsertSongEngineersTxContext(ctx context.Context, tx *sql.Tx, songID int, engineerIDs []int) error {
+	return replaceSongArtistCreditsTx(ctx, tx, "song_engineers", "engineer", songID, engineerIDs)
 }
 
 // GetComposersBySongID gets composers for a song from the song_composers junction table
@@ -516,24 +485,15 @@ func GetComposersBySongID(songID int) ([]Artist, error) {
 
 // InsertSongComposers inserts composer relationships into the song_composers junction table
 func InsertSongComposers(songID int, composerIDs []int) error {
-	// First, delete existing relationships for this song
-	_, err := DB.Exec("DELETE FROM song_composers WHERE song_id = ?", songID)
-	if err != nil {
-		return fmt.Errorf("failed to delete existing composers: %w", err)
-	}
+	return InsertSongComposersContext(context.Background(), songID, composerIDs)
+}
 
-	// Insert new relationships
-	for i, composerID := range composerIDs {
-		_, err := DB.Exec(
-			"INSERT INTO song_composers (song_id, artist_id, position) VALUES (?, ?, ?)",
-			songID, composerID, i,
-		)
-		if err != nil {
-			return fmt.Errorf("failed to insert composer %d: %w", composerID, err)
-		}
-	}
+func InsertSongComposersContext(ctx context.Context, songID int, composerIDs []int) error {
+	return replaceSongArtistCredits(ctx, "song_composers", "composer", songID, composerIDs)
+}
 
-	return nil
+func InsertSongComposersTxContext(ctx context.Context, tx *sql.Tx, songID int, composerIDs []int) error {
+	return replaceSongArtistCreditsTx(ctx, tx, "song_composers", "composer", songID, composerIDs)
 }
 
 // GetSongsWhereArtistIsComposer returns songs where the artist is a composer
@@ -843,23 +803,44 @@ func GetSongsWhereArtistIsLyricist(artistName string) ([]Song, error) {
 
 // InsertSongLyricists inserts lyricist relationships into the song_lyricists junction table
 func InsertSongLyricists(songID int, lyricistIDs []int) error {
-	// First, delete existing relationships for this song
-	_, err := DB.Exec("DELETE FROM song_lyricists WHERE song_id = ?", songID)
-	if err != nil {
-		return fmt.Errorf("failed to delete existing lyricists: %w", err)
-	}
+	return InsertSongLyricistsContext(context.Background(), songID, lyricistIDs)
+}
 
-	// Insert new relationships
-	for i, lyricistID := range lyricistIDs {
-		_, err := DB.Exec(
-			"INSERT INTO song_lyricists (song_id, artist_id, position) VALUES (?, ?, ?)",
-			songID, lyricistID, i,
-		)
-		if err != nil {
-			return fmt.Errorf("failed to insert lyricist %d: %w", lyricistID, err)
+func InsertSongLyricistsContext(ctx context.Context, songID int, lyricistIDs []int) error {
+	return replaceSongArtistCredits(ctx, "song_lyricists", "lyricist", songID, lyricistIDs)
+}
+
+func InsertSongLyricistsTxContext(ctx context.Context, tx *sql.Tx, songID int, lyricistIDs []int) error {
+	return replaceSongArtistCreditsTx(ctx, tx, "song_lyricists", "lyricist", songID, lyricistIDs)
+}
+
+func replaceSongArtistCredits(ctx context.Context, table string, role string, songID int, artistIDs []int) error {
+	tx, err := DB.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin %s update: %w", role, err)
+	}
+	defer tx.Rollback()
+	if err := replaceSongArtistCreditsTx(ctx, tx, table, role, songID, artistIDs); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit %s update: %w", role, err)
+	}
+	return nil
+}
+
+func replaceSongArtistCreditsTx(ctx context.Context, tx *sql.Tx, table string, role string, songID int, artistIDs []int) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE song_id = ?", songID); err != nil {
+		return fmt.Errorf("delete existing %ss: %w", role, err)
+	}
+	for position, artistID := range artistIDs {
+		if _, err := tx.ExecContext(ctx,
+			"INSERT INTO "+table+" (song_id, artist_id, position) VALUES (?, ?, ?)",
+			songID, artistID, position,
+		); err != nil {
+			return fmt.Errorf("insert %s %d: %w", role, artistID, err)
 		}
 	}
-
 	return nil
 }
 
@@ -896,38 +877,42 @@ func GetLanguagesBySongID(songID int) ([]string, error) {
 
 // InsertSongLanguages inserts language entries into the song_languages junction table
 func InsertSongLanguages(songID int, languages []string) error {
-	_, err := DB.Exec("DELETE FROM song_languages WHERE song_id = ?", songID)
+	return InsertSongLanguagesContext(context.Background(), songID, languages)
+}
+
+func InsertSongLanguagesContext(ctx context.Context, songID int, languages []string) error {
+	tx, err := DB.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("failed to delete existing languages: %w", err)
+		return fmt.Errorf("begin language update: %w", err)
 	}
-
-	for i, lang := range languages {
-		_, err := DB.Exec(
-			"INSERT INTO song_languages (song_id, language, position) VALUES (?, ?, ?)",
-			songID, lang, i,
-		)
-		if err != nil {
-			return fmt.Errorf("failed to insert language %q: %w", lang, err)
-		}
+	defer tx.Rollback()
+	if err := InsertSongLanguagesTxContext(ctx, tx, songID, languages); err != nil {
+		return err
 	}
-
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit language update: %w", err)
+	}
 	return nil
 }
 
 // InsertSongLanguagesTx inserts language entries within an existing transaction
 func InsertSongLanguagesTx(tx *sql.Tx, songID int, languages []string) error {
-	_, err := tx.Exec("DELETE FROM song_languages WHERE song_id = ?", songID)
+	return InsertSongLanguagesTxContext(context.Background(), tx, songID, languages)
+}
+
+func InsertSongLanguagesTxContext(ctx context.Context, tx *sql.Tx, songID int, languages []string) error {
+	_, err := tx.ExecContext(ctx, "DELETE FROM song_languages WHERE song_id = ?", songID)
 	if err != nil {
 		return fmt.Errorf("failed to delete existing languages: %w", err)
 	}
 
-	for i, lang := range languages {
-		_, err := tx.Exec(
+	for position, language := range languages {
+		_, err := tx.ExecContext(ctx,
 			"INSERT INTO song_languages (song_id, language, position) VALUES (?, ?, ?)",
-			songID, lang, i,
+			songID, language, position,
 		)
 		if err != nil {
-			return fmt.Errorf("failed to insert language %q: %w", lang, err)
+			return fmt.Errorf("failed to insert language %q: %w", language, err)
 		}
 	}
 

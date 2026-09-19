@@ -1,6 +1,7 @@
 package models
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"strings"
@@ -51,6 +52,10 @@ type AlbumSummary struct {
 // GetOrCreateAlbum finds an existing album or creates a new one
 // Album uniqueness is determined by name + artist combination (order-independent)
 func GetOrCreateAlbum(name string, artistIDs []int, year int, genre, recordLabel, releaseType, originalDate string, totalDiscs int) (int, error) {
+	return GetOrCreateAlbumContext(context.Background(), name, artistIDs, year, genre, recordLabel, releaseType, originalDate, totalDiscs)
+}
+
+func GetOrCreateAlbumContext(ctx context.Context, name string, artistIDs []int, year int, genre, recordLabel, releaseType, originalDate string, totalDiscs int) (int, error) {
 	if name == "" {
 		return 0, fmt.Errorf("album name cannot be empty")
 	}
@@ -59,10 +64,10 @@ func GetOrCreateAlbum(name string, artistIDs []int, year int, genre, recordLabel
 	}
 
 	// Try to find existing album with same name and artists
-	existingAlbumID, err := findAlbumByNameAndArtists(name, artistIDs)
+	existingAlbumID, err := findAlbumByNameAndArtistsContext(ctx, name, artistIDs)
 	if err == nil && existingAlbumID > 0 {
 		// Update year and genre if provided and current values are empty
-		_, _ = DB.Exec(`
+		_, err = DB.ExecContext(ctx, `
 			UPDATE albums 
 			SET year = CASE WHEN (year IS NULL OR year <= 1) AND ? > 0 THEN ? ELSE year END,
 				genre = CASE WHEN (genre IS NULL OR genre = '') AND ? != '' THEN ? ELSE genre END,
@@ -72,11 +77,22 @@ func GetOrCreateAlbum(name string, artistIDs []int, year int, genre, recordLabel
 				total_discs = CASE WHEN (total_discs IS NULL OR total_discs = 0) AND ? > 0 THEN ? ELSE total_discs END
 			WHERE id = ?
 		`, year, year, genre, genre, recordLabel, recordLabel, releaseType, releaseType, originalDate, originalDate, originalDate, totalDiscs, totalDiscs, existingAlbumID)
+		if err != nil {
+			return 0, fmt.Errorf("update existing album: %w", err)
+		}
 		return existingAlbumID, nil
+	}
+	if err != nil && err != sql.ErrNoRows {
+		return 0, fmt.Errorf("find existing album: %w", err)
 	}
 
 	// Create new album
-	result, err := DB.Exec(
+	tx, err := DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin album transaction: %w", err)
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx,
 		"INSERT INTO albums (name, year, genre, record_label, release_type, original_date, total_discs) VALUES (?, ?, ?, ?, ?, ?, ?)",
 		name, year, genre, recordLabel, releaseType, originalDate, totalDiscs,
 	)
@@ -84,11 +100,14 @@ func GetOrCreateAlbum(name string, artistIDs []int, year int, genre, recordLabel
 		return 0, fmt.Errorf("failed to insert album: %w", err)
 	}
 
-	albumID, _ := result.LastInsertId()
+	albumID, err := result.LastInsertId()
+	if err != nil {
+		return 0, fmt.Errorf("get album ID: %w", err)
+	}
 
 	// Insert album-artist relationships
 	for position, artistID := range artistIDs {
-		_, err = DB.Exec(
+		_, err = tx.ExecContext(ctx,
 			"INSERT INTO album_artists (album_id, artist_id, position) VALUES (?, ?, ?)",
 			albumID, artistID, position,
 		)
@@ -97,27 +116,46 @@ func GetOrCreateAlbum(name string, artistIDs []int, year int, genre, recordLabel
 		}
 	}
 
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit album transaction: %w", err)
+	}
 	return int(albumID), nil
 }
 
 // findAlbumByNameAndArtists finds an album by name with matching artist set
 func findAlbumByNameAndArtists(name string, artistIDs []int) (int, error) {
+	return findAlbumByNameAndArtistsContext(context.Background(), name, artistIDs)
+}
+
+func findAlbumByNameAndArtistsContext(ctx context.Context, name string, artistIDs []int) (int, error) {
 	// Find albums with this name
-	rows, err := DB.Query("SELECT id FROM albums WHERE name = ?", name)
+	rows, err := DB.QueryContext(ctx, "SELECT id FROM albums WHERE name = ?", name)
 	if err != nil {
 		return 0, err
 	}
-	defer rows.Close()
-
-	// For each album, check if artists match
+	var albumIDs []int
 	for rows.Next() {
 		var albumID int
-		rows.Scan(&albumID)
+		if err := rows.Scan(&albumID); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		albumIDs = append(albumIDs, albumID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
 
-		// Get artists for this album
-		existingArtistIDs, err := getArtistIDsByAlbumID(albumID)
+	// Do not issue nested queries while rows holds the runtime's one SQLite
+	// connection; inspect each candidate only after closing the first result.
+	for _, albumID := range albumIDs {
+		existingArtistIDs, err := getArtistIDsByAlbumIDContext(ctx, albumID)
 		if err != nil {
-			continue
+			return 0, fmt.Errorf("load artists for album %d: %w", albumID, err)
 		}
 
 		// Check if artist sets match (order-independent)
@@ -125,13 +163,16 @@ func findAlbumByNameAndArtists(name string, artistIDs []int) (int, error) {
 			return albumID, nil
 		}
 	}
-
 	return 0, sql.ErrNoRows
 }
 
 // getArtistIDsByAlbumID gets artist IDs for an album
 func getArtistIDsByAlbumID(albumID int) ([]int, error) {
-	rows, err := DB.Query(`
+	return getArtistIDsByAlbumIDContext(context.Background(), albumID)
+}
+
+func getArtistIDsByAlbumIDContext(ctx context.Context, albumID int) ([]int, error) {
+	rows, err := DB.QueryContext(ctx, `
 		SELECT artist_id 
 		FROM album_artists 
 		WHERE album_id = ? 
@@ -145,8 +186,13 @@ func getArtistIDsByAlbumID(albumID int) ([]int, error) {
 	var artistIDs []int
 	for rows.Next() {
 		var id int
-		rows.Scan(&id)
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
 		artistIDs = append(artistIDs, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	return artistIDs, nil
 }
