@@ -38,6 +38,9 @@ var errSongBPMChanged = errors.New("song BPM changed while analysis was running"
 func (s *Server) RegisterRoutes(r *gin.Engine) {
 	api := r.Group("/api")
 	{
+		// Read-only connection bootstrap; identity is not authentication.
+		api.GET("/server-info", s.getServerInfo)
+
 		// Optional user-installed media tools
 		api.GET("/media/capabilities", getMediaCapabilities)
 

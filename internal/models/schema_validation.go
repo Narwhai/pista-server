@@ -2,9 +2,11 @@ package models
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,6 +22,7 @@ const (
 	DatabaseEmpty                DatabaseKind = "empty"
 	DatabaseLegacyUnversioned    DatabaseKind = "legacy-unversioned"
 	DatabasePhaseOneUnidentified DatabaseKind = "phase-one-unidentified"
+	DatabaseVersionTwo           DatabaseKind = "version-two"
 	DatabaseCurrent              DatabaseKind = "current"
 )
 
@@ -34,7 +37,7 @@ type DatabaseInspection struct {
 // NeedsMigration reports whether startup must create a backup before applying
 // the ordered migration.
 func (inspection DatabaseInspection) NeedsMigration() bool {
-	return inspection.Kind == DatabaseLegacyUnversioned || inspection.Kind == DatabasePhaseOneUnidentified
+	return inspection.Kind == DatabaseLegacyUnversioned || inspection.Kind == DatabasePhaseOneUnidentified || inspection.Kind == DatabaseVersionTwo
 }
 
 type schemaQuerier interface {
@@ -109,6 +112,7 @@ var legacyExcludedTables = map[string]struct{}{
 }
 
 var checkConstrainedTables = map[string]struct{}{
+	"backend_instance":     {},
 	"queues":               {},
 	"queue_entries":        {},
 	"queue_playback_state": {},
@@ -117,14 +121,33 @@ var checkConstrainedTables = map[string]struct{}{
 
 // InspectDatabase identifies and completely validates a database without
 // mutating schema metadata, journal mode, or application objects.
-func InspectDatabase(ctx context.Context, db *sql.DB) (DatabaseInspection, error) {
+func InspectDatabase(ctx context.Context, db *sql.DB) (inspection DatabaseInspection, returnErr error) {
 	if ctx == nil {
 		return DatabaseInspection{}, errors.New("database inspection context is required")
 	}
 	if db == nil {
 		return DatabaseInspection{}, errors.New("database inspection handle is required")
 	}
-	return inspectDatabase(ctx, db)
+	// Keep metadata and nested schema queries on one connection and snapshot.
+	// Querying through the pool while index rows are open otherwise requires
+	// another connection and can deadlock a single-connection database.
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return DatabaseInspection{}, fmt.Errorf("begin database inspection: %w", err)
+	}
+	defer func() {
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+			returnErr = errors.Join(returnErr, fmt.Errorf("roll back database inspection: %w", rollbackErr))
+		}
+	}()
+	inspection, err = inspectDatabase(ctx, tx)
+	if err != nil {
+		return DatabaseInspection{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return DatabaseInspection{}, fmt.Errorf("finish database inspection: %w", err)
+	}
+	return inspection, nil
 }
 
 func inspectDatabase(ctx context.Context, queryer schemaQuerier) (DatabaseInspection, error) {
@@ -180,6 +203,13 @@ func inspectDatabase(ctx context.Context, queryer schemaQuerier) (DatabaseInspec
 				CurrentSchemaVersion,
 			)
 		}
+		if version == 2 {
+			if err := validateKnownSchema(ctx, queryer, DatabaseVersionTwo); err != nil {
+				return DatabaseInspection{}, fmt.Errorf("invalid version-2 application database: %w", err)
+			}
+			inspection.Kind = DatabaseVersionTwo
+			return inspection, nil
+		}
 		if version != CurrentSchemaVersion {
 			return DatabaseInspection{}, fmt.Errorf(
 				"database application_id is WMP1 but user_version=%d; expected %d",
@@ -205,6 +235,10 @@ func inspectDatabase(ctx context.Context, queryer schemaQuerier) (DatabaseInspec
 // repeated inside the transaction so DDL and both SQLite identity fields are
 // committed atomically with final schema and foreign-key validation.
 func InitializeSchema(ctx context.Context, db *sql.DB) (returnErr error) {
+	return initializeSchema(ctx, db, rand.Reader)
+}
+
+func initializeSchema(ctx context.Context, db *sql.DB, entropy io.Reader) (returnErr error) {
 	if ctx == nil {
 		return errors.New("schema migration context is required")
 	}
@@ -225,6 +259,7 @@ func InitializeSchema(ctx context.Context, db *sql.DB) (returnErr error) {
 	if err != nil {
 		return err
 	}
+	version := inspection.SchemaVersion
 	switch inspection.Kind {
 	case DatabaseEmpty, DatabaseLegacyUnversioned:
 		if err := createJunctionTableSchema(ctx, tx); err != nil {
@@ -233,12 +268,26 @@ func InitializeSchema(ctx context.Context, db *sql.DB) (returnErr error) {
 		if err := migrateColumns(ctx, tx); err != nil {
 			return err
 		}
-	case DatabasePhaseOneUnidentified, DatabaseCurrent:
-		// Version 1 already has the current object layout. Version 2 is
-		// revalidated below; both metadata fields are still written in this
-		// transaction so there is one authoritative migration path.
+		version = 2
+	case DatabasePhaseOneUnidentified:
+		// The recognized unstamped version-1 layout is identical to version 2.
+		version = 2
+	case DatabaseVersionTwo, DatabaseCurrent:
+		// Both stamped layouts were completely validated above.
 	default:
 		return fmt.Errorf("unsupported recognized database kind %q", inspection.Kind)
+	}
+
+	for version < CurrentSchemaVersion {
+		switch version {
+		case 2:
+			if err := migrateVersionTwoToThree(ctx, tx, entropy); err != nil {
+				return fmt.Errorf("migrate database version 2 to 3: %w", err)
+			}
+		default:
+			return fmt.Errorf("no ordered migration from database version %d", version)
+		}
+		version++
 	}
 
 	if _, err := tx.ExecContext(ctx, "PRAGMA application_id = "+strconv.Itoa(ApplicationID)); err != nil {
@@ -285,6 +334,29 @@ func validateKnownSchema(ctx context.Context, queryer schemaQuerier, kind Databa
 	if err != nil {
 		return fmt.Errorf("build canonical schema: %w", err)
 	}
+	switch kind {
+	case DatabaseCurrent:
+	case DatabaseLegacyUnversioned, DatabasePhaseOneUnidentified, DatabaseVersionTwo:
+		// Historical layouts must not contain the Phase 2 identity table or
+		// any objects attached to it. Copy rather than mutate the shared cache.
+		historical := schemaSnapshot{
+			Objects: make(map[string]schemaObject),
+			Tables:  make(map[string]tableSchema),
+		}
+		for key, object := range expected.Objects {
+			if object.TableName != "backend_instance" {
+				historical.Objects[key] = object
+			}
+		}
+		for name, table := range expected.Tables {
+			if name != "backend_instance" {
+				historical.Tables[name] = table
+			}
+		}
+		expected = historical
+	default:
+		return fmt.Errorf("no recognized schema layout for %q", kind)
+	}
 	actual, err := loadSchemaSnapshot(ctx, queryer)
 	if err != nil {
 		return err
@@ -293,7 +365,14 @@ func validateKnownSchema(ctx context.Context, queryer schemaQuerier, kind Databa
 	if err := compareObjects(expected, actual, legacy); err != nil {
 		return err
 	}
-	return compareTables(expected, actual, legacy)
+	if err := compareTables(expected, actual, legacy); err != nil {
+		return err
+	}
+	if kind == DatabaseCurrent {
+		_, err := readBackendInstanceID(ctx, queryer)
+		return err
+	}
+	return nil
 }
 
 func expectedCurrentSchema() (schemaSnapshot, error) {
@@ -320,6 +399,10 @@ func expectedCurrentSchema() (schemaSnapshot, error) {
 			return
 		}
 		if err := migrateColumns(context.Background(), tx); err != nil {
+			canonicalSchema.err = err
+			return
+		}
+		if err := createBackendInstanceSchema(context.Background(), tx); err != nil {
 			canonicalSchema.err = err
 			return
 		}
@@ -568,6 +651,9 @@ func compareTables(expected schemaSnapshot, actual schemaSnapshot, legacy bool) 
 			expectedSQL := expected.Objects[objectKey("table", tableName)].SQL
 			actualSQL := actual.Objects[objectKey("table", tableName)].SQL
 			if normalizeDefinition(expectedSQL) != normalizeDefinition(actualSQL) {
+				if tableName == "backend_instance" {
+					return fmt.Errorf("table %q does not contain the required backend identity constraints", tableName)
+				}
 				return fmt.Errorf("table %q does not contain the required queue constraints", tableName)
 			}
 		}

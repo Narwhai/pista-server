@@ -66,7 +66,7 @@ func createHistoricalDatabase(t *testing.T, databasePath string) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := models.InitializeSchema(context.Background(), db); err != nil {
+	if err := loadVersionTwoFixture(db); err != nil {
 		_ = db.Close()
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func createPhaseOneDatabase(t *testing.T, databasePath string) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := models.InitializeSchema(context.Background(), db); err != nil {
+	if err := loadVersionTwoFixture(db); err != nil {
 		_ = db.Close()
 		t.Fatal(err)
 	}
@@ -697,6 +697,7 @@ func TestRuntimeRejectsSQLiteLookalikeObjectsBeforeMigration(t *testing.T) {
 	}{
 		{name: "unversioned", create: createHistoricalDatabase},
 		{name: "version-one", create: createPhaseOneDatabase},
+		{name: "version-two", create: createVersionTwoDatabase},
 	}
 	objects := []struct {
 		kind string

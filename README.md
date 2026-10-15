@@ -36,6 +36,13 @@ The runtime owns scans, BPM analysis, draft cleanup, Last.fm work, HTTP serving,
 
 The headless launcher gives delayed cooperative cleanup a separate final deadline after its first bounded shutdown call. If that final deadline is exhausted it returns an explicit hard-timeout error and the process exits; cleanup cannot continue in-process after exit. Only one runtime may use the legacy process-wide model store in a process.
 
+## Connection bootstrap — first Phase 2 slice
+
+- `GET /api/server-info` returns the persistent backend instance ID, HTTP API compatibility, and implemented capability flags, with `Cache-Control: no-store`. See the [response contract and progress](../docs/desktop-phase-2-progress.md).
+- The current SQLite schema is version **3**, still identified by fixed application ID `WMP1`. The per-backend identity is a separate, non-secret singleton in that database, not a credential or proof that a server endpoint is trusted.
+- Recognized version-2 databases receive the existing path preflight and SQLite-safe backup before the atomic 2→3 migration. A missing/malformed version-3 identity is rejected, not regenerated; restarting against the same data preserves identity across listener-port/cache changes without another migration backup.
+- **Authentication is not implemented by this slice.** Existing APIs and wildcard CORS remain unchanged; registration, bearer authentication, media tickets, and client-owned queues are explicitly reported as unavailable. Do not interpret this endpoint as an authorized/ready connection or secure deployment. The [approved security design](../docs/desktop-phase-2-security.md) governs the remaining work.
+
 ## Validation
 
 ```sh
