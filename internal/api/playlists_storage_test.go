@@ -25,7 +25,7 @@ func TestPlaylistCoverUsesConfiguredStorageFromUnrelatedWorkingDirectory(t *test
 	}
 	server := newTestAPIServer(t)
 	router := gin.New()
-	server.RegisterRoutes(router)
+	registerHandlerTestRoutes(t, router, server)
 	t.Chdir(t.TempDir())
 
 	var body bytes.Buffer
@@ -91,7 +91,7 @@ func TestConcurrentPlaylistCoverUploadsDoNotLeaveOrphans(t *testing.T) {
 	}
 	server := newTestAPIServer(t)
 	router := gin.New()
-	server.RegisterRoutes(router)
+	registerHandlerTestRoutes(t, router, server)
 
 	contents := [][]byte{[]byte("first cover"), []byte("second cover")}
 	requests := make([]*http.Request, len(contents))

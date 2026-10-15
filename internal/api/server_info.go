@@ -51,12 +51,12 @@ func (s *Server) getServerInfo(c *gin.Context) {
 		InstanceID: instanceID,
 		API: APICompatibility{
 			Name:  "web-music-player",
-			Major: 1,
+			Major: 2,
 			Minor: 0,
 		},
 		Capabilities: ServerCapabilities{
-			ClientRegistration:   false,
-			BearerAuthentication: false,
+			ClientRegistration:   true,
+			BearerAuthentication: true,
 			MediaTickets:         false,
 			ClientOwnedQueues:    false,
 			FFprobe:              media.FFprobeCapability().Available,

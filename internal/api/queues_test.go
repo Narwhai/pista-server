@@ -80,7 +80,7 @@ func TestQueueEndpointsCreateAndEnforceRevision(t *testing.T) {
 
 	songID := insertQueueAPITestSong(t)
 	router := gin.New()
-	newTestAPIServer(t).RegisterRoutes(router)
+	registerHandlerTestRoutes(t, router, newTestAPIServer(t))
 
 	response := queueAPIRequest(t, router, http.MethodPost, "/api/queues/drafts", `{"song_ids":[`+itoa(songID)+`]}`)
 	if response.Code != http.StatusCreated {
@@ -121,7 +121,7 @@ func TestQueueItemsNextRejectsAnEmptyQueue(t *testing.T) {
 
 	songID := insertQueueAPITestSong(t)
 	router := gin.New()
-	newTestAPIServer(t).RegisterRoutes(router)
+	registerHandlerTestRoutes(t, router, newTestAPIServer(t))
 
 	response := queueAPIRequest(t, router, http.MethodPost, "/api/queues", `{"name":"Empty"}`)
 	if response.Code != http.StatusCreated {

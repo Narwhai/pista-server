@@ -7,11 +7,14 @@ import (
 	"log"
 	"path/filepath"
 	"time"
+
+	"web-music-player/internal/httpsecurity"
 )
 
 // Config contains every mutable location and lifecycle policy required by a
 // runtime. No path is inferred from the process working directory.
 type Config struct {
+	HTTPDeployment            httpsecurity.Config
 	DataDir                   string
 	CacheDir                  string
 	LibraryRoots              []string
@@ -26,6 +29,9 @@ type Config struct {
 }
 
 func (c Config) validate() error {
+	if _, err := httpsecurity.New(c.HTTPDeployment); err != nil {
+		return err
+	}
 	if c.DataDir == "" || !filepath.IsAbs(c.DataDir) {
 		return fmt.Errorf("data directory must be an explicit absolute path: %q", c.DataDir)
 	}

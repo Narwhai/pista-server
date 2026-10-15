@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 
 	"web-music-player/internal/analyzer"
 	"web-music-player/internal/app"
+	"web-music-player/internal/httpsecurity"
 )
 
 const (
@@ -41,6 +43,33 @@ func (values *stringList) Set(value string) error {
 	return nil
 }
 
+type trustedProxyList []string
+
+func (values *trustedProxyList) String() string { return strings.Join(*values, ",") }
+
+func (values *trustedProxyList) Set(value string) error {
+	address, err := netip.ParseAddr(value)
+	if err != nil || address.Zone() != "" || !address.Unmap().IsLoopback() {
+		return errors.New("trusted proxy must be a literal loopback IP address")
+	}
+	*values = append(*values, value)
+	return nil
+}
+
+func proxiesFromEnvironment() (trustedProxyList, error) {
+	value, present := os.LookupEnv("WMP_TRUSTED_PROXIES")
+	if !present {
+		return nil, nil
+	}
+	var proxies trustedProxyList
+	for _, part := range strings.Split(value, ",") {
+		if err := proxies.Set(part); err != nil {
+			return nil, err
+		}
+	}
+	return proxies, nil
+}
+
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		log.Printf("server stopped: %v", err)
@@ -55,12 +84,21 @@ func run(arguments []string) error {
 	cacheDir := os.Getenv("WMP_CACHE_DIR")
 	legacyPathRoot := os.Getenv("WMP_LEGACY_PATH_ROOT")
 	libraryRoots := rootsFromEnvironment(os.Getenv("WMP_LIBRARY_ROOTS"))
+	publicBaseURL := os.Getenv("WMP_PUBLIC_BASE_URL")
+	transport := os.Getenv("WMP_TRANSPORT")
+	trustedProxies, err := proxiesFromEnvironment()
+	if err != nil {
+		return err
+	}
 
 	flags.StringVar(&listenAddress, "listen", listenAddress, "HTTP listen address (or WMP_LISTEN_ADDR / PORT)")
 	flags.StringVar(&dataDir, "data-dir", dataDir, "absolute mutable data directory (or WMP_DATA_DIR)")
 	flags.StringVar(&cacheDir, "cache-dir", cacheDir, "absolute disposable cache directory (or WMP_CACHE_DIR)")
 	flags.StringVar(&legacyPathRoot, "legacy-path-root", legacyPathRoot, "original absolute working root for legacy relative paths")
 	flags.Var(&libraryRoots, "library-root", "absolute library root; repeat for multiple roots")
+	flags.StringVar(&publicBaseURL, "public-base-url", publicBaseURL, "canonical slash-terminated public HTTPS URL (or WMP_PUBLIC_BASE_URL)")
+	flags.StringVar(&transport, "transport", transport, "required transport: trusted-proxy (or WMP_TRANSPORT)")
+	flags.Var(&trustedProxies, "trusted-proxy", "literal loopback proxy IP; repeat for multiple peers (or comma-separated WMP_TRUSTED_PROXIES)")
 	if err := flags.Parse(arguments); err != nil {
 		return err
 	}
@@ -69,6 +107,19 @@ func run(arguments []string) error {
 	}
 	if strings.TrimSpace(listenAddress) == "" {
 		return errors.New("listen address is required; set -listen, WMP_LISTEN_ADDR, or PORT")
+	}
+
+	deployment := httpsecurity.Config{
+		PublicBaseURL:  publicBaseURL,
+		Transport:      transport,
+		TrustedProxies: trustedProxies,
+	}
+	if _, err := httpsecurity.New(deployment); err != nil {
+		return err
+	}
+	listen, err := netip.ParseAddrPort(listenAddress)
+	if err != nil || listen.Addr().Zone() != "" || !listen.Addr().Unmap().IsLoopback() {
+		return errors.New("listen address must be literal loopback TCP with an explicit port")
 	}
 
 	// Bind first so an occupied address cannot trigger database migration or workers.
@@ -81,6 +132,7 @@ func run(arguments []string) error {
 	defer stopSignals()
 	logger := log.New(os.Stderr, "", log.LstdFlags)
 	runtime, err := app.Start(signalContext, app.Config{
+		HTTPDeployment:            deployment,
 		DataDir:                   dataDir,
 		CacheDir:                  cacheDir,
 		LibraryRoots:              libraryRoots,

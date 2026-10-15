@@ -16,7 +16,7 @@ import (
 
 const (
 	ApplicationID        = 0x574D5031
-	CurrentSchemaVersion = 3
+	CurrentSchemaVersion = 4
 )
 
 // DB remains the default model store while the model layer is incrementally

@@ -4,12 +4,15 @@ import (
 	"context"
 	"io"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"web-music-player/internal/analyzer"
 	"web-music-player/internal/artwork"
+	"web-music-player/internal/auth"
+	"web-music-player/internal/httpsecurity"
 	"web-music-player/internal/jobs"
 	"web-music-player/internal/library"
 	"web-music-player/internal/models"
@@ -74,8 +77,15 @@ func newTestAPIServer(t *testing.T) *Server {
 			t.Errorf("shutdown API test job manager: %v", err)
 		}
 	})
+	policy, err := httpsecurity.New(httpsecurity.Config{
+		PublicBaseURL: "https://test.example/", Transport: "trusted-proxy", TrustedProxies: []string{"127.0.0.1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	server, err := NewServer(Services{
 		DB:             models.DB,
+		HTTPPolicy:     policy,
 		Paths:          resolver,
 		Artwork:        cache,
 		PlaylistCovers: coverDir,
@@ -94,6 +104,33 @@ func newTestAPIServer(t *testing.T) *Server {
 func testRouter(t *testing.T) *gin.Engine {
 	t.Helper()
 	router := gin.New()
-	newTestAPIServer(t).RegisterRoutes(router)
+	registerHandlerTestRoutes(t, router, newTestAPIServer(t))
 	return router
+}
+
+func setTestProxyHeaders(request *http.Request) {
+	request.RemoteAddr = "127.0.0.1:12345"
+	request.Host = "test.example"
+	request.Header.Set("X-Forwarded-Proto", "https")
+	request.Header.Set("X-Forwarded-For", "192.0.2.10")
+}
+
+// Existing handler-focused regressions use actual persisted credentials. Auth
+// boundary tests use NewRouter directly and never install this test adapter.
+func registerHandlerTestRoutes(t *testing.T, router *gin.Engine, server *Server) {
+	t.Helper()
+	code, err := server.auth.IssueCode(context.Background(), auth.Playback|auth.Directories|auth.Scan|auth.Admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentials, err := server.auth.Redeem(context.Background(), server.auth.InstanceID(), code.Code, "Handler regression client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	router.Use(func(c *gin.Context) {
+		setTestProxyHeaders(c.Request)
+		c.Request.Header.Set("Authorization", "Bearer "+credentials.AccessToken)
+		c.Next()
+	})
+	server.RegisterRoutes(router)
 }

@@ -2,16 +2,19 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"web-music-player/internal/artwork"
+	"web-music-player/internal/auth"
+	"web-music-player/internal/httpsecurity"
 	"web-music-player/internal/jobs"
 	"web-music-player/internal/library"
 
@@ -20,6 +23,7 @@ import (
 
 type Services struct {
 	DB             *sql.DB
+	HTTPPolicy     *httpsecurity.Policy
 	Paths          *library.Resolver
 	Artwork        *artwork.Cache
 	PlaylistCovers string
@@ -32,6 +36,10 @@ type Services struct {
 
 type Server struct {
 	db              *sql.DB
+	httpPolicy      *httpsecurity.Policy
+	auth            *auth.Store
+	pairingLimiter  redemptionLimiter
+	now             func() time.Time
 	paths           *library.Resolver
 	artwork         *artwork.Cache
 	playlistCovers  string
@@ -46,6 +54,9 @@ type Server struct {
 func NewServer(services Services) (*Server, error) {
 	if services.DB == nil {
 		return nil, errors.New("API database is required")
+	}
+	if services.HTTPPolicy == nil {
+		return nil, errors.New("API HTTP deployment policy is required")
 	}
 	if services.Paths == nil {
 		return nil, errors.New("API library path resolver is required")
@@ -71,6 +82,10 @@ func NewServer(services Services) (*Server, error) {
 	}
 	if services.DetectSongBPM == nil {
 		return nil, errors.New("API BPM detector is required")
+	}
+	credentials, err := auth.NewStore(context.Background(), services.DB, time.Now, rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("open API authentication store: %w", err)
 	}
 	if err := os.MkdirAll(playlistCovers, 0o700); err != nil {
 		return nil, fmt.Errorf("create API playlist cover directory: %w", err)
@@ -103,6 +118,9 @@ func NewServer(services Services) (*Server, error) {
 	}
 	return &Server{
 		db:             services.DB,
+		httpPolicy:     services.HTTPPolicy,
+		auth:           credentials,
+		now:            time.Now,
 		paths:          services.Paths,
 		artwork:        services.Artwork,
 		playlistCovers: playlistCovers,
@@ -119,20 +137,9 @@ func NewRouter(server *Server) (*gin.Engine, error) {
 		return nil, errors.New("API server is required")
 	}
 	router := gin.New()
-	router.Use(gin.Logger(), gin.Recovery(), corsMiddleware())
+	router.RedirectTrailingSlash = false
+	router.RedirectFixedPath = false
+	router.Use(server.safeLogger(), server.recoverRequest())
 	server.RegisterRoutes(router)
 	return router, nil
-}
-
-func corsMiddleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
-		c.Writer.Header().Set("Access-Control-Allow-Origin", "*")
-		c.Writer.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		c.Writer.Header().Set("Access-Control-Allow-Headers", "Origin, Content-Type, Content-Length, Accept-Encoding, X-CSRF-Token, Authorization")
-		if c.Request.Method == http.MethodOptions {
-			c.AbortWithStatus(http.StatusNoContent)
-			return
-		}
-		c.Next()
-	}
 }

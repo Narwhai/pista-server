@@ -20,7 +20,9 @@ func requestServerInfo(t *testing.T, server *Server) *httptest.ResponseRecorder 
 		t.Fatal(err)
 	}
 	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/server-info", nil))
+	request := httptest.NewRequest(http.MethodGet, "/api/server-info", nil)
+	setTestProxyHeaders(request)
+	router.ServeHTTP(response, request)
 	return response
 }
 
@@ -45,10 +47,10 @@ func TestServerInfoReportsIdentityCompatibilityAndImplementedCapabilities(t *tes
 		if err := json.Unmarshal(response.Body.Bytes(), &info); err != nil {
 			t.Fatal(err)
 		}
-		if info.InstanceID != instanceID || info.API.Name != "web-music-player" || info.API.Major != 1 || info.API.Minor != 0 {
+		if info.InstanceID != instanceID || info.API.Name != "web-music-player" || info.API.Major != 2 || info.API.Minor != 0 {
 			t.Fatalf("server info = %+v", info)
 		}
-		if info.Capabilities != (ServerCapabilities{}) {
+		if info.Capabilities != (ServerCapabilities{ClientRegistration: true, BearerAuthentication: true}) {
 			t.Fatalf("unimplemented or unavailable capabilities advertised: %+v", info.Capabilities)
 		}
 		// Absent boolean fields must not masquerade as explicit false values.
@@ -62,7 +64,8 @@ func TestServerInfoReportsIdentityCompatibilityAndImplementedCapabilities(t *tes
 			"client_registration", "bearer_authentication", "media_tickets", "client_owned_queues", "ffprobe", "aubio",
 		} {
 			value, present := fields.Capabilities[capability]
-			if !present || value {
+			implemented := capability == "client_registration" || capability == "bearer_authentication"
+			if !present || value != implemented {
 				t.Fatalf("capability %q = %v, present=%v", capability, value, present)
 			}
 		}
@@ -93,7 +96,7 @@ func TestServerInfoReportsOptionalToolsWithoutRunningThem(t *testing.T) {
 	if response.Code != http.StatusOK || !info.Capabilities.FFprobe || !info.Capabilities.Aubio {
 		t.Fatalf("tool capabilities = %+v, status=%d", info.Capabilities, response.Code)
 	}
-	if info.Capabilities.ClientRegistration || info.Capabilities.BearerAuthentication || info.Capabilities.MediaTickets || info.Capabilities.ClientOwnedQueues {
+	if !info.Capabilities.ClientRegistration || !info.Capabilities.BearerAuthentication || info.Capabilities.MediaTickets || info.Capabilities.ClientOwnedQueues {
 		t.Fatalf("tool availability enabled unrelated connection features: %+v", info.Capabilities)
 	}
 }
@@ -156,6 +159,7 @@ func TestServerInfoHonorsRequestCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	request := httptest.NewRequest(http.MethodGet, "/api/server-info", nil).WithContext(ctx)
+	setTestProxyHeaders(request)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 	if response.Code != http.StatusInternalServerError || strings.Contains(response.Body.String(), "instance_id") {

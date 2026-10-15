@@ -50,7 +50,7 @@ func createVersionTwoDatabase(t *testing.T, path string) *sql.DB {
 func getRuntimeServerInfo(t *testing.T, runtime *Runtime) api.ServerInfo {
 	t.Helper()
 	client := &http.Client{Timeout: 2 * time.Second}
-	response, err := client.Get("http://" + runtime.listener.Addr().String() + "/api/server-info")
+	response, err := runtimeTestGet(client, "http://"+runtime.listener.Addr().String()+"/api/server-info")
 	if err != nil {
 		t.Fatal(err)
 	}

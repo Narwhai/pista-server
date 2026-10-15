@@ -23,6 +23,7 @@ const (
 	DatabaseLegacyUnversioned    DatabaseKind = "legacy-unversioned"
 	DatabasePhaseOneUnidentified DatabaseKind = "phase-one-unidentified"
 	DatabaseVersionTwo           DatabaseKind = "version-two"
+	DatabaseVersionThree         DatabaseKind = "version-three"
 	DatabaseCurrent              DatabaseKind = "current"
 )
 
@@ -37,7 +38,7 @@ type DatabaseInspection struct {
 // NeedsMigration reports whether startup must create a backup before applying
 // the ordered migration.
 func (inspection DatabaseInspection) NeedsMigration() bool {
-	return inspection.Kind == DatabaseLegacyUnversioned || inspection.Kind == DatabasePhaseOneUnidentified || inspection.Kind == DatabaseVersionTwo
+	return inspection.Kind == DatabaseLegacyUnversioned || inspection.Kind == DatabasePhaseOneUnidentified || inspection.Kind == DatabaseVersionTwo || inspection.Kind == DatabaseVersionThree
 }
 
 type schemaQuerier interface {
@@ -109,6 +110,16 @@ var legacyExcludedTables = map[string]struct{}{
 	"queue_playback_state": {},
 	"queue_app_state":      {},
 	"scrobble_queue":       {},
+}
+
+// These tables did not exist in any recognized pre-auth layout. Keep their
+// complete definitions strict, including every CHECK and composite constraint.
+var authSchemaTables = map[string]struct{}{
+	"auth_pairing_codes":       {},
+	"auth_clients":             {},
+	"auth_sessions":            {},
+	"auth_access_tokens":       {},
+	"auth_refresh_credentials": {},
 }
 
 var checkConstrainedTables = map[string]struct{}{
@@ -210,6 +221,13 @@ func inspectDatabase(ctx context.Context, queryer schemaQuerier) (DatabaseInspec
 			inspection.Kind = DatabaseVersionTwo
 			return inspection, nil
 		}
+		if version == 3 {
+			if err := validateKnownSchema(ctx, queryer, DatabaseVersionThree); err != nil {
+				return DatabaseInspection{}, fmt.Errorf("invalid version-3 application database: %w", err)
+			}
+			inspection.Kind = DatabaseVersionThree
+			return inspection, nil
+		}
 		if version != CurrentSchemaVersion {
 			return DatabaseInspection{}, fmt.Errorf(
 				"database application_id is WMP1 but user_version=%d; expected %d",
@@ -272,8 +290,8 @@ func initializeSchema(ctx context.Context, db *sql.DB, entropy io.Reader) (retur
 	case DatabasePhaseOneUnidentified:
 		// The recognized unstamped version-1 layout is identical to version 2.
 		version = 2
-	case DatabaseVersionTwo, DatabaseCurrent:
-		// Both stamped layouts were completely validated above.
+	case DatabaseVersionTwo, DatabaseVersionThree, DatabaseCurrent:
+		// All stamped layouts were completely validated above.
 	default:
 		return fmt.Errorf("unsupported recognized database kind %q", inspection.Kind)
 	}
@@ -283,6 +301,10 @@ func initializeSchema(ctx context.Context, db *sql.DB, entropy io.Reader) (retur
 		case 2:
 			if err := migrateVersionTwoToThree(ctx, tx, entropy); err != nil {
 				return fmt.Errorf("migrate database version 2 to 3: %w", err)
+			}
+		case 3:
+			if err := migrateVersionThreeToFour(ctx, tx); err != nil {
+				return fmt.Errorf("migrate database version 3 to 4: %w", err)
 			}
 		default:
 			return fmt.Errorf("no ordered migration from database version %d", version)
@@ -336,20 +358,22 @@ func validateKnownSchema(ctx context.Context, queryer schemaQuerier, kind Databa
 	}
 	switch kind {
 	case DatabaseCurrent:
-	case DatabaseLegacyUnversioned, DatabasePhaseOneUnidentified, DatabaseVersionTwo:
-		// Historical layouts must not contain the Phase 2 identity table or
-		// any objects attached to it. Copy rather than mutate the shared cache.
+	case DatabaseLegacyUnversioned, DatabasePhaseOneUnidentified, DatabaseVersionTwo, DatabaseVersionThree:
+		// Historical layouts must not contain auth tables. Only version 3 has
+		// the identity table. Copy rather than mutate the shared cache.
 		historical := schemaSnapshot{
 			Objects: make(map[string]schemaObject),
 			Tables:  make(map[string]tableSchema),
 		}
 		for key, object := range expected.Objects {
-			if object.TableName != "backend_instance" {
+			_, authTable := authSchemaTables[object.TableName]
+			if !authTable && (object.TableName != "backend_instance" || kind == DatabaseVersionThree) {
 				historical.Objects[key] = object
 			}
 		}
 		for name, table := range expected.Tables {
-			if name != "backend_instance" {
+			_, authTable := authSchemaTables[name]
+			if !authTable && (name != "backend_instance" || kind == DatabaseVersionThree) {
 				historical.Tables[name] = table
 			}
 		}
@@ -368,7 +392,7 @@ func validateKnownSchema(ctx context.Context, queryer schemaQuerier, kind Databa
 	if err := compareTables(expected, actual, legacy); err != nil {
 		return err
 	}
-	if kind == DatabaseCurrent {
+	if kind == DatabaseCurrent || kind == DatabaseVersionThree {
 		_, err := readBackendInstanceID(ctx, queryer)
 		return err
 	}
@@ -403,6 +427,10 @@ func expectedCurrentSchema() (schemaSnapshot, error) {
 			return
 		}
 		if err := createBackendInstanceSchema(context.Background(), tx); err != nil {
+			canonicalSchema.err = err
+			return
+		}
+		if err := migrateVersionThreeToFour(context.Background(), tx); err != nil {
 			canonicalSchema.err = err
 			return
 		}
@@ -647,10 +675,15 @@ func compareTables(expected schemaSnapshot, actual schemaSnapshot, legacy bool) 
 		if err := compareIndexes(tableName, expectedTable.Indexes, actualTable.Indexes); err != nil {
 			return err
 		}
-		if _, constrained := checkConstrainedTables[tableName]; constrained {
+		_, constrained := checkConstrainedTables[tableName]
+		_, authTable := authSchemaTables[tableName]
+		if constrained || authTable {
 			expectedSQL := expected.Objects[objectKey("table", tableName)].SQL
 			actualSQL := actual.Objects[objectKey("table", tableName)].SQL
 			if normalizeDefinition(expectedSQL) != normalizeDefinition(actualSQL) {
+				if authTable {
+					return fmt.Errorf("table %q does not contain the required auth constraints", tableName)
+				}
 				if tableName == "backend_instance" {
 					return fmt.Errorf("table %q does not contain the required backend identity constraints", tableName)
 				}

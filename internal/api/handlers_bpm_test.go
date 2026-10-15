@@ -14,7 +14,6 @@ import (
 	"web-music-player/internal/models"
 
 	"github.com/gin-gonic/gin"
-	_ "github.com/mattn/go-sqlite3"
 )
 
 func setupBPMAPITestDB(t *testing.T) func() {
@@ -25,21 +24,15 @@ func setupBPMAPITestDB(t *testing.T) func() {
 	previousDB := models.DB
 
 	var err error
-	models.DB, err = sql.Open("sqlite3", dbPath)
+	models.DB, err = models.OpenDatabase(context.Background(), dbPath)
 	if err != nil {
 		t.Fatalf("failed to open test db: %v", err)
 	}
 
-	_, err = models.DB.Exec(`
-		CREATE TABLE songs (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			path TEXT UNIQUE NOT NULL,
-			title TEXT,
-			album_id INTEGER,
-			bpm REAL,
-			bpm_source TEXT
-		)
-	`)
+	err = models.InitializeSchema(context.Background(), models.DB)
+	if err == nil {
+		_, err = models.DB.Exec("INSERT INTO albums (id, name) VALUES (1, 'Synthetic BPM album')")
+	}
 	if err != nil {
 		closeErr := models.DB.Close()
 		models.DB = previousDB
@@ -160,7 +153,7 @@ func TestAnalyzeSongBPMEndpoint(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/songs/"+itoa(songID)+"/bpm/analyze", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
 	router := gin.New()
-	server.RegisterRoutes(router)
+	registerHandlerTestRoutes(t, router, server)
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
@@ -194,7 +187,7 @@ func TestAnalyzeSongBPMDoesNotOverwriteConcurrentManualUpdate(t *testing.T) {
 		return 101.7, nil
 	}
 	router := gin.New()
-	server.RegisterRoutes(router)
+	registerHandlerTestRoutes(t, router, server)
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/songs/"+itoa(songID)+"/bpm/analyze", nil)
 	router.ServeHTTP(response, request)
@@ -275,7 +268,7 @@ func TestTriggerBPMAnalysisUnavailableEndpoint(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/bpm/analyze", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
 	router := gin.New()
-	server.RegisterRoutes(router)
+	registerHandlerTestRoutes(t, router, server)
 	router.ServeHTTP(w, req)
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("expected 503 when aubio unavailable, got %d: %s", w.Code, w.Body.String())

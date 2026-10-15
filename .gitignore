@@ -1,8 +1,8 @@
 .env
 /music/
 /data/
-server
-main
+/server
+/main
 server.log
 internal/artwork/data/artwork_cache/
 /bin/

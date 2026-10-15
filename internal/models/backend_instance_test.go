@@ -125,7 +125,7 @@ func TestVersionTwoMigrationPreservesLibraryAndQueueState(t *testing.T) {
 		t.Fatal(err)
 	}
 	inspection, err := InspectDatabase(context.Background(), db)
-	if err != nil || inspection.Kind != DatabaseCurrent || inspection.SchemaVersion != 3 || inspection.ApplicationID != ApplicationID || inspection.NeedsMigration() {
+	if err != nil || inspection.Kind != DatabaseCurrent || inspection.SchemaVersion != CurrentSchemaVersion || inspection.ApplicationID != ApplicationID || inspection.NeedsMigration() {
 		t.Fatalf("migrated inspection = %+v, %v", inspection, err)
 	}
 	instanceID, err := GetBackendInstanceID(context.Background(), db)
@@ -290,7 +290,7 @@ func TestBackendIdentityConstraintsAndHistoricalAllowlistRemainStrict(t *testing
 		}
 	})
 	t.Run("version two with identity table", func(t *testing.T) {
-		db := newCurrentSchemaTestDatabase(t)
+		db := newVersionThreeTestDatabase(t)
 		if _, err := db.Exec("PRAGMA user_version = 2"); err != nil {
 			t.Fatal(err)
 		}

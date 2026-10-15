@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -17,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"web-music-player/internal/auth"
+	"web-music-player/internal/httpsecurity"
 	"web-music-player/internal/jobs"
 	"web-music-player/internal/models"
 )
@@ -29,6 +32,11 @@ func runtimeTestConfig(t *testing.T) Config {
 		t.Fatal(err)
 	}
 	return Config{
+		HTTPDeployment: httpsecurity.Config{
+			PublicBaseURL:  "https://music.example.test/",
+			Transport:      "trusted-proxy",
+			TrustedProxies: []string{"127.0.0.1"},
+		},
 		DataDir:                   filepath.Join(base, "data"),
 		CacheDir:                  filepath.Join(base, "cache"),
 		LibraryRoots:              []string{libraryRoot},
@@ -40,6 +48,25 @@ func runtimeTestConfig(t *testing.T) Config {
 		IdleTimeout:               time.Second,
 		Logger:                    log.New(io.Discard, "", 0),
 	}
+}
+
+func runtimeTestRequest(method, address string) (*http.Request, error) {
+	request, err := http.NewRequest(method, address, nil)
+	if err != nil {
+		return nil, err
+	}
+	request.Host = "music.example.test"
+	request.Header.Set("X-Forwarded-Proto", "https")
+	request.Header.Set("X-Forwarded-For", "192.0.2.10")
+	return request, nil
+}
+
+func runtimeTestGet(client *http.Client, address string) (*http.Response, error) {
+	request, err := runtimeTestRequest(http.MethodGet, address)
+	if err != nil {
+		return nil, err
+	}
+	return client.Do(request)
 }
 
 func runtimeTestListener(t *testing.T) net.Listener {
@@ -141,7 +168,7 @@ func TestRuntimeUsesExplicitPathsFromUnrelatedWorkingDirectory(t *testing.T) {
 	}
 
 	client := &http.Client{Timeout: 2 * time.Second}
-	response, err := client.Get("http://" + runtime.Addr().String() + "/api/songs")
+	response, err := runtimeAuthenticatedGet(t, runtime, client, "/api/songs")
 	if err != nil {
 		shutdownRuntime(t, runtime)
 		t.Fatal(err)
@@ -435,7 +462,7 @@ func TestAcceptedHandlerFinishesBeforeSQLiteCloses(t *testing.T) {
 	})
 	requestDone := make(chan error, 1)
 	go func() {
-		response, requestErr := http.Get("http://" + runtime.Addr().String() + "/blocking")
+		response, requestErr := runtimeTestGet(http.DefaultClient, "http://"+runtime.Addr().String()+"/blocking")
 		if requestErr != nil {
 			requestDone <- requestErr
 			return
@@ -990,7 +1017,7 @@ func TestRuntimeResolvesLegacyRelativeMediaPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	client := &http.Client{Timeout: 2 * time.Second}
-	response, err := client.Get("http://" + runtime.Addr().String() + "/api/stream/" + fmtInt(songID))
+	response, err := runtimeAuthenticatedGet(t, runtime, client, "/api/stream/"+fmtInt(songID))
 	if err != nil {
 		shutdownRuntime(t, runtime)
 		t.Fatal(err)
@@ -1066,4 +1093,72 @@ func TestRuntimePreservesMissingStoredPaths(t *testing.T) {
 
 func fmtInt(value int64) string {
 	return fmt.Sprintf("%d", value)
+}
+
+func TestRuntimeRejectsUnsafeDeploymentBeforeCreatingStorage(t *testing.T) {
+	for _, failure := range []string{"missing", "transport", "public URL", "proxy", "wildcard listener"} {
+		t.Run(failure, func(t *testing.T) {
+			config := runtimeTestConfig(t)
+			var listener net.Listener
+			if failure == "wildcard listener" {
+				var err error
+				listener, err = net.Listen("tcp4", "0.0.0.0:0")
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				listener = runtimeTestListener(t)
+				switch failure {
+				case "missing":
+					config.HTTPDeployment = httpsecurity.Config{}
+				case "transport":
+					config.HTTPDeployment.Transport = "http"
+				case "public URL":
+					config.HTTPDeployment.PublicBaseURL = "https://music.example.test/../"
+				case "proxy":
+					config.HTTPDeployment.TrustedProxies = []string{"192.0.2.1"}
+				}
+			}
+			started, err := Start(context.Background(), config, listener)
+			if started != nil {
+				shutdownRuntime(t, started)
+				t.Fatal("runtime accepted an unsafe deployment")
+			}
+			if err == nil {
+				t.Fatal("unsafe deployment had no error")
+			}
+			if _, err := listener.Accept(); err == nil {
+				t.Fatal("failed startup did not close listener")
+			}
+			for _, directory := range []string{config.DataDir, config.CacheDir} {
+				if _, err := os.Stat(directory); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("unsafe deployment touched mutable storage: %v", err)
+				}
+			}
+		})
+	}
+}
+
+// Existing runtime/path tests send real persisted playback credentials. They
+// never disable production authentication or access a development backend.
+func runtimeAuthenticatedGet(t *testing.T, runtime *Runtime, client *http.Client, path string) (*http.Response, error) {
+	t.Helper()
+	store, err := auth.NewStore(context.Background(), runtime.db, time.Now, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code, err := store.IssueCode(context.Background(), auth.Playback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentials, err := store.Redeem(context.Background(), store.InstanceID(), code.Code, "Runtime regression client")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := runtimeTestRequest(http.MethodGet, "http://"+runtime.Addr().String()+path)
+	if err != nil {
+		return nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+credentials.AccessToken)
+	return client.Do(request)
 }

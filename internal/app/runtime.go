@@ -16,6 +16,7 @@ import (
 	"web-music-player/internal/analyzer"
 	"web-music-player/internal/api"
 	"web-music-player/internal/artwork"
+	"web-music-player/internal/httpsecurity"
 	"web-music-player/internal/jobs"
 	"web-music-player/internal/lastfm"
 	"web-music-player/internal/library"
@@ -91,6 +92,13 @@ func Start(parent context.Context, config Config, listener net.Listener) (starte
 		return nil, fmt.Errorf("runtime parent context: %w", err)
 	}
 	if err := config.validate(); err != nil {
+		return nil, err
+	}
+	policy, err := httpsecurity.New(config.HTTPDeployment)
+	if err != nil {
+		return nil, err
+	}
+	if err := policy.ValidateListener(listener.Addr()); err != nil {
 		return nil, err
 	}
 	releaseSlot, err := acquireRuntimeSlot()
@@ -222,6 +230,7 @@ func Start(parent context.Context, config Config, listener net.Listener) (starte
 	}
 
 	apiServer, err := api.NewServer(api.Services{
+		HTTPPolicy:     policy,
 		DB:             db,
 		Paths:          resolver,
 		Artwork:        artworkCache,
